@@ -285,7 +285,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-06 08:13 UTC';
+const APPVER = '2026-12-06 08:17 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -847,7 +847,7 @@ function openLogEdit(sid) {
   let h = `<h2>Edzés javítása</h2><div class="meta">${esc(fmtDate(ss.date))} · ${esc(ss.dayName || '')}</div><div class="edl">`;
   ss.items.forEach((it, k) => {
     const u = it.u || unit(), lab = it.assist ? 'rásegítés (' + u + ')' : it.plus ? '+ súly (' + u + ')' : it.bw ? '' : 'súly (' + u + ')';
-    h += `<div class="edi" data-k="${k}"><div class="edh"><b>${esc(it.name)}</b><button type="button" class="btn s w" data-ed="delit" title="Gyakorlat törlése ebből az edzésből">🗑</button></div>`;
+    h += `<div class="edi" data-k="${k}"><div class="edh"><b>${esc(it.name)}</b><select class="edday" title="Áthelyezés másik napra" style="margin-left:auto;max-width:42%">${S.plan.days.map((d) => `<option value="${esc(d.id)}"${d.id === ss.day ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select><button type="button" class="btn s w" data-ed="delit" title="Gyakorlat törlése ebből az edzésből">🗑</button></div>`;
     it.sets.forEach((z, j) => {
       const wv = it.assist ? z.a : it.plus ? z.p : it.bw ? null : z.w;
       h += `<div class="eds" data-j="${j}"><span>${z.wu ? 'B' : j + 1 - it.sets.slice(0, j).filter((x) => x.wu).length}.</span>${it.bw && !it.plus && !it.assist ? '' : `<input class="ew" type="number" step="any" inputmode="decimal" value="${wv == null ? '' : toU(wv, u)}" placeholder="${esc(lab)}">`}<input class="er" type="number" inputmode="numeric" value="${num(z.r)}" placeholder="ism."><button type="button" class="btn s" data-ed="delset">✕</button></div>`;
@@ -866,7 +866,7 @@ $('editdlg').addEventListener('click', (e) => {
   if (act === 'addset') { const last = it.querySelector('.eds:last-of-type'); if (last) { const c = last.cloneNode(true); c.dataset.j = 'new'; it.insertBefore(c, b); } return; }
   if (act === 'save') {
     const ss = S.sessions.find((x) => x.id === editSid); if (!ss) return;
-    const bw = S.settings.bw, items = [];
+    const bw = S.settings.bw, items = [], moves = [];
     for (const el of $('editdlg').querySelectorAll('.edi')) {
       const it = ss.items[+el.dataset.k], u = it.u || unit(), sets = [];
       for (const r of el.querySelectorAll('.eds')) {
@@ -881,9 +881,23 @@ $('editdlg').addEventListener('click', (e) => {
         if (r.dataset.j === 'new') delete z.wu;
         sets.push(z);
       }
-      if (sets.length) items.push(Object.assign({}, it, { sets }));
+      if (sets.length) {
+        const ni = Object.assign({}, it, { sets }), sel = el.querySelector('.edday'), td = sel ? sel.value : ss.day;
+        if (td !== ss.day) moves.push([td, ni]); else items.push(ni);
+      }
     }
     ss.items = items; ss.edited = Date.now();
+    // másik napra áthelyezett gyakorlatok: a naplóbejegyzés és a terv is átkerül (ugyanaz az azonosító, így a grafikon megmarad)
+    const touched = [];
+    for (const [td, ni] of moves) {
+      const dd = S.plan.days.find((d) => d.id === td); if (!dd) { ss.items.push(ni); continue; }
+      const sameDay = (x) => new Date(x.date).toDateString() === new Date(ss.date).toDateString();
+      let tss = S.sessions.find((x) => x.id !== ss.id && x.day === td && sameDay(x));
+      if (!tss) { tss = { id: newId(), date: ss.date, t0: ss.t0, day: td, dayName: dd.name, items: [] }; S.sessions.unshift(tss); }
+      tss.items.push(ni); tss.edited = Date.now(); if (!touched.includes(tss)) touched.push(tss);
+      const src = S.plan.days.find((d) => d.ex.some((e) => e.id === ni.ex));
+      if (src && src.id !== td && !dd.ex.some((e) => e.id === ni.ex)) { const k = src.ex.findIndex((e) => e.id === ni.ex); dd.ex.push(src.ex.splice(k, 1)[0]); }
+    }
     // ha ez a gyakorlat legutóbbi edzése, a tervben is a javított súly legyen a következő
     for (const it of items) {
       const last = S.sessions.find((x) => x.items.some((z) => z.ex === it.ex)); if (!last || last.id !== ss.id) continue;
@@ -897,7 +911,10 @@ $('editdlg').addEventListener('click', (e) => {
       }
     }
     if (bw && ss.t0) { const k = estKcal(ss, bw); if (k != null) { ss.kcal = k; ss.kcalNet = Math.max(0, k - restBurn(ss.t0, ss.date, bw)); } }
-    save(); if (Gym.cloud) Gym.cloud.addSession(clone(ss)).catch(console.warn);
+    if (bw) for (const t of touched) if (t.t0) { const k = estKcal(t, bw); if (k != null) { t.kcal = k; t.kcalNet = Math.max(0, k - restBurn(t.t0, t.date, bw)); } }
+    if (!ss.items.length) { S.sessions = S.sessions.filter((x) => x.id !== ss.id); if (Gym.cloud) Gym.cloud.delSession(ss.id).catch(console.warn); }
+    S.sessions.sort((a, b) => b.date - a.date);
+    save(); if (Gym.cloud) { if (ss.items.length) Gym.cloud.addSession(clone(ss)).catch(console.warn); for (const t of touched) Gym.cloud.addSession(clone(t)).catch(console.warn); }
     $('editdlg').close(); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); toast('Napló javítva');
   }
 });

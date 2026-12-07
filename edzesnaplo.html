@@ -41,6 +41,7 @@
 .det td{padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
 .det td:nth-child(2){white-space:normal}.det tr.newex td{border-top:2px solid var(--line)}
 .det .over{color:var(--warn,#c0392b)}
+.det tr.ss td{background:rgba(139,92,246,.11)}.det tr.ss td:first-child{box-shadow:inset 3px 0 0 #8b5cf6}
 .musc .mg{display:grid;grid-template-columns:96px 1fr 26px 22px;align-items:center;gap:8px;margin-top:8px;font-size:13px}
 .musc .bar{position:relative;height:10px;border-radius:6px;background:var(--line)}
 .musc .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:color-mix(in srgb,var(--acc) 45%,transparent)}
@@ -1595,10 +1596,25 @@ function renderLog(X) {
   const wk = weekCard(X);
   if (!X.sessions.length) return wk + `<div class="empty">Még nincs elmentett edzés. Pipáld ki a sorozatokat, majd nyomd meg az „Edzés befejezése” gombot.</div>`;
   LOGX = X;
-  return wk + `<div class="logsearch"><input type="search" id="logq" placeholder="🔍 Keresés: gyakorlat, nap vagy dátum (pl. hip thrust, A nap, nov. 19)" value="${esc(logQ)}" autocomplete="off"></div><div id="loglist">${logList(X)}</div>`;
+  return wk + `<div class="logsearch"><input type="search" id="logq" placeholder="🔍 Keresés: gyakorlat, nap vagy dátum (pl. hip thrust, A nap, nov. 19)" value="${esc(logQ)}" autocomplete="off"></div><div class="row" style="margin:6px 0 10px"><button class="btn s" data-act="logcopyall">📋 Teljes napló másolása (részletes is)</button></div><div id="loglist">${logList(X)}</div>`;
 }
 // ---------- napló: keresés + részletes nézet ----------
 let logQ = '', LOGX = null; const openDet = new Set();
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {}
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0'; document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); return ok;
+}
+// a napló szövege (egyszerű + részletes rész), ugyanaz, amit a képernyőn látsz; only: edzés-azonosítók (üres = az összes)
+function logText(X, only) {
+  const list = only ? X.sessions.filter((x) => only.includes(x.id)) : X.sessions;
+  const q0 = logQ, od = new Set(openDet); logQ = ''; for (const x of list) openDet.add(x.id);
+  let html = ''; try { html = logList({ sessions: list, plan: X.plan, ro: X.ro }); } finally { logQ = q0; openDet.clear(); od.forEach((v) => openDet.add(v)); }
+  const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-9999px;top:0;width:900px'; box.innerHTML = html; document.body.appendChild(box);
+  box.querySelectorAll('button').forEach((e) => e.remove());
+  const txt = [...box.querySelectorAll('.card.log')].map((c) => c.innerText.replace(/[ \t]+\n/g, '\n').trim()).join('\n\n' + '—'.repeat(24) + '\n\n');
+  box.remove(); return txt;
+}
 const dupOf = (X, s) => X.sessions.find((x) => x.id !== s.id && x.day === s.day && new Date(x.date).toDateString() === new Date(s.date).toDateString());
 function logList(X) {
   const exById = (id) => { for (const d of X.plan.days) for (const ex of d.ex) if (ex.id === id) return ex; return null; };
@@ -1615,7 +1631,7 @@ function logList(X) {
   if (q.length && !list.length) h += '<div class="empty">Nincs ilyen edzés vagy gyakorlat a naplóban.</div>';
   for (const { s, items } of list) {
     const mins = s.t0 ? Math.round(actMin(s.t0, s.date, s.pz)) : 0, kc = kcalOf(s, !X.ro);
-    h += `<div class="card log"><div class="h"><b>${esc(fmtDate(s.date))} · ${esc(s.dayName || s.day)}</b>${mins || sessVol(s) ? `<span class="meta">${sessVol(s) ? '🏋 ' + sessVol(s).toLocaleString('hu-HU') + ' kg' + (mins ? ' · ' : '') : ''}${mins ? mins + ' perc' + (kc != null ? ' · ' + kcalTxt(kc, netOf(s, !X.ro)) + ' · ' + (kc / mins).toFixed(1).replace('.', ',') + ' kcal/perc' : '') : ''}</span>` : ''}${X.ro ? '' : `${dupOf(X, s) ? `<button class="btn s" data-act="logmerge" data-id="${esc(s.id)}" title="Összevonás a ma ugyanilyen napi másik edzéssel">⇉</button> ` : ''}<button class="btn s" data-act="logadd" data-id="${esc(s.id)}" title="Gyakorlat hozzáadása utólag">＋</button> <button class="btn s" data-act="logedit" data-id="${esc(s.id)}" title="Sorozatok javítása">✎</button> <button class="btn s" data-act="lognote" data-id="${esc(s.id)}" title="Megjegyzés az edzéshez">📝</button> <button class="btn s w" data-act="logdel" data-id="${esc(s.id)}">🗑</button>`}</div><ul>`;
+    h += `<div class="card log"><div class="h"><b>${esc(fmtDate(s.date))} · ${esc(s.dayName || s.day)}</b>${mins || sessVol(s) ? `<span class="meta">${sessVol(s) ? '🏋 ' + sessVol(s).toLocaleString('hu-HU') + ' kg' + (mins ? ' · ' : '') : ''}${mins ? mins + ' perc' + (kc != null ? ' · ' + kcalTxt(kc, netOf(s, !X.ro)) + ' · ' + (kc / mins).toFixed(1).replace('.', ',') + ' kcal/perc' : '') : ''}</span>` : ''}<button class="btn s" data-act="logcopy" data-id="${esc(s.id)}" title="Az edzés másolása vágólapra (részletes naplóval)">📋</button> ${X.ro ? '' : `${dupOf(X, s) ? `<button class="btn s" data-act="logmerge" data-id="${esc(s.id)}" title="Összevonás a ma ugyanilyen napi másik edzéssel">⇉</button> ` : ''}<button class="btn s" data-act="logadd" data-id="${esc(s.id)}" title="Gyakorlat hozzáadása utólag">＋</button> <button class="btn s" data-act="logedit" data-id="${esc(s.id)}" title="Sorozatok javítása">✎</button> <button class="btn s" data-act="lognote" data-id="${esc(s.id)}" title="Megjegyzés az edzéshez">📝</button> <button class="btn s w" data-act="logdel" data-id="${esc(s.id)}">🗑</button>`}</div><ul>`;
     for (const it of items) {
       const pe = exById(it.ex), u = pe ? exU(pe) : (it.u || unit());
       const nb = (it.feel || it.note) ? `<div class="inote">${it.feel ? FEEL[it.feel] : ''}${it.feel && it.note ? ' · ' : ''}${it.note ? '„' + esc(it.note) + '”' : ''}</div>` : '';
@@ -1641,7 +1657,9 @@ function sessDetail(s, exById) {
     h += `<table><thead><tr><th>Idő</th><th>Gyakorlat</th><th>Súly × ism.</th><th>Előtte</th></tr></thead><tbody>`;
     let prev = s.t0 && s.t0 < rows[0].z.t ? { t: s.t0, k: -1 } : null, prev2 = null;
     const gs = (x, y) => (y - x - pzMs(s.pz, x, y)) / 1000;
-    for (const r of rows) {
+    const ssF = rows.map(() => false); // szuperszett-blokkok: A–B–A váltakozás, az elejétől a végéig
+    for (let i = 2; i < rows.length; i++) if (rows[i - 2].k === rows[i].k && rows[i - 1].k !== rows[i].k && gs(rows[i - 2].z.t, rows[i].z.t) <= 900) ssF[i - 2] = ssF[i - 1] = ssF[i] = true;
+    for (const [ri, r] of rows.entries()) {
       let gap = '';
       if (prev) {
         const g = gs(prev.t, r.z.t); let restV = null;
@@ -1651,10 +1669,10 @@ function sessDetail(s, exById) {
         else gap = `átállás ${mmssR(Math.max(0, g - workSec(r.z)))}`;
         const plan = r.it.rest; if (restV != null && plan && restV > plan + 30) gap = `<b class="over">${gap}</b>`;
       }
-      h += `<tr class="${prev && prev.k !== r.k && !(prev2 && prev2.k === r.k) ? 'newex' : ''}"><td>${hms(r.z.t)}</td><td>${esc(r.it.name)} <span class="meta">${r.no}.</span></td><td>${esc(val(r.it, r.z))}</td><td>${gap}</td></tr>`;
+      h += `<tr class="${prev && prev.k !== r.k && !(ssF[ri] && ssF[ri - 1]) ? 'newex' : ''}${ssF[ri] ? ' ss' : ''}"><td>${hms(r.z.t)}</td><td>${esc(r.it.name)} <span class="meta">${r.no}.</span></td><td>${esc(val(r.it, r.z))}</td><td>${gap}</td></tr>`;
       prev2 = prev; prev = { t: r.z.t, k: r.k, z: r.z };
     }
-    h += `</tbody></table><p class="meta">„Pihenő” = két sorozat között ugyanannál a gyakorlatnál, „átállás” = új gyakorlatra váltás; szuperszettnél (A–B–A) a két sorozat közti idő az adott gyakorlat pihenője. A sorozat idejét az ismétlésszámból becsüljük (~3,5 mp/ism. + 8 mp), a szünetek (⏸) nem számítanak. Félkövér: 30 mp-nél többel hosszabb a tervezett pihenőnél.</p>`;
+    h += `</tbody></table><p class="meta">„Pihenő” = két sorozat között ugyanannál a gyakorlatnál, „átállás” = új gyakorlatra váltás; szuperszettnél (A–B–A) a két sorozat közti idő az adott gyakorlat pihenője. A sorozat idejét az ismétlésszámból becsüljük (~3,5 mp/ism. + 8 mp), a szünetek (⏸) nem számítanak. A lila sáv egy szuperszett-blokk. Félkövér: 30 mp-nél többel hosszabb a tervezett pihenőnél.</p>`;
   }
   if (untimed.length) h += `<p class="meta">Időpont nélkül (utólag hozzáadva vagy régi): ${untimed.map((r) => esc(r.it.name) + ' ' + r.no + '. (' + esc(val(r.it, r.z)) + ')').join(', ')}</p>`;
   return h + '</div>';
@@ -1921,6 +1939,7 @@ $('main').addEventListener('click', (e) => {
     case 'logdet': { const id = b.dataset.id; openDet.has(id) ? openDet.delete(id) : openDet.add(id); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); } break;
     case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); if (Gym.cloud) Gym.cloud.addSession(clone(ss)).catch(console.warn); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;
     case 'logedit': openLogEdit(b.dataset.id); break;
+    case 'logcopy': case 'logcopyall': { const X = LOGX || { sessions: S.sessions, plan: S.plan }; const t = logText(X, act === 'logcopy' ? [b.dataset.id] : null); copyText(t).then((ok) => toast(ok ? 'Vágólapra másolva (' + t.length.toLocaleString('hu-HU') + ' karakter)' : 'Nem sikerült a másolás')); break; }
     case 'logmerge': {
       const a = S.sessions.find((x) => x.id === b.dataset.id), o = a && dupOf(S, a); if (!a || !o) break;
       if (!confirm('Összevonod ezt a két ' + (a.dayName || a.day) + ' edzést egybe?')) break;

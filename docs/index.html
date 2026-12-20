@@ -286,7 +286,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-20 09:15 UTC';
+const APPVER = '2026-12-20 10:54 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -1611,10 +1611,59 @@ function renderLog(X) {
   const wk = weekCard(X);
   if (!X.sessions.length) return wk + `<div class="empty">Még nincs elmentett edzés. Pipáld ki a sorozatokat, majd nyomd meg az „Edzés befejezése” gombot.</div>`;
   LOGX = X;
-  return wk + `<div class="logsearch"><input type="search" id="logq" placeholder="🔍 Keresés: gyakorlat, nap vagy dátum (pl. hip thrust, A nap, nov. 19)" value="${esc(logQ)}" autocomplete="off"></div><div class="row" style="margin:6px 0 10px"><button class="btn s" data-act="logcopyall">📋 Teljes napló másolása (részletes is)</button> <button class="btn s" data-act="logrestore">➕ Elveszett edzés pótlása</button></div><div id="loglist">${logList(X)}</div>`;
+  return wk + `<div class="logsearch"><input type="search" id="logq" placeholder="🔍 Keresés: gyakorlat, nap vagy dátum (pl. hip thrust, A nap, nov. 19)" value="${esc(logQ)}" autocomplete="off"></div><div class="row" style="margin:6px 0 10px"><button class="btn s" data-act="logcopyall">📋 Teljes napló másolása (részletes is)</button> <button class="btn s" data-act="logrestore">➕ Elveszett edzés pótlása</button> <button class="btn s" data-act="logimport">📥 Edzés beillesztése szövegből</button></div><div id="loglist">${logList(X)}</div>`;
 }
 // ---------- napló: keresés + részletes nézet ----------
 let logQ = '', LOGX = null; const openDet = new Set();
+// ---------- edzés beillesztése szövegből ----------
+// sor: "Gyakorlat neve: 4x8x17,5kg; 1x12x17,5kg"   (db x ismétlés x súly; ismétlés@súly; csak szám = ismétlés; "-" = kihagyva)
+function parseImport(text, day) {
+  const nm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9áéíóöőúüű]+/g, ' ').trim();
+  const exs = dayEx(day), items = [], bad = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '').trim(); if (!line) continue;
+    const k = line.lastIndexOf(':'); if (k < 1) { bad.push(line); continue; }
+    const name = line.slice(0, k).trim(), rest = line.slice(k + 1).trim();
+    if (!rest || rest === '-' || /^kihagy/i.test(rest)) continue;
+    const sets = [];
+    for (let tok of rest.split(';')) {
+      tok = tok.trim().toLowerCase().replace(/\s+/g, '').replace(/×/g, 'x'); if (!tok) continue;
+      const m = tok.match(/^(?:(\d+)x)?(\d+)(?:@([\d.,]+)(kg|lb)?|x([\d.,]+)(kg|lb)?)?$/);
+      if (!m) { bad.push(line + '  →  „' + tok + '”'); continue; }
+      const n = +(m[1] || 1), r = +m[2], wv = m[3] || m[5], wu = m[4] || m[6] || 'kg';
+      let w = null; if (wv != null) { const v = parseFloat(wv.replace(',', '.')); w = wu === 'lb' ? Math.round((v / LB) * 100) / 100 : v; }
+      for (let i = 0; i < n; i++) sets.push({ w, r });
+    }
+    if (!sets.length) continue;
+    const q = nm(name);
+    const ex = exs.find((e) => nm(e.name) === q) || exs.find((e) => nm(e.name).startsWith(q) || q.startsWith(nm(e.name)));
+    const bw = sets.every((z) => z.w == null);
+    items.push(ex
+      ? { ex: ex.id, name: ex.name, pair: !!ex.pair, side: !!ex.side, bw: isBW(ex) && bw, u: exU(ex), rest: ex.rest == null ? S.settings.rest : ex.rest, sets }
+      : { ex: 'x' + newId(), name, pair: false, side: false, bw, u: unit(), rest: S.settings.rest, sets, late: 1 });
+  }
+  return { items, bad };
+}
+function openImport() {
+  const cur = Math.max(0, S.plan.days.findIndex((x) => x.id === S.tab));
+  $('editdlg').innerHTML = `<h2>Edzés beillesztése szövegből</h2><div class="meta">Soronként: <b>Gyakorlat neve: 4x8x17,5kg; 1x12x17,5kg</b> (db x ismétlés x súly, a szettek között pontosvessző; kihagyott: <b>-</b>)</div><div class="edl"><select id="impday" style="width:100%;margin-bottom:8px">${S.plan.days.map((d, i) => `<option value="${esc(d.id)}"${i === cur ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select><textarea id="imptxt" rows="14" style="width:100%" placeholder="Chin-up: 1x3; 3x2&#10;Fekvenyomás kézi súlyzóval: 4x8x17,5kg"></textarea><div class="meta" id="impinfo"></div></div><div class="row"><button type="button" class="btn" data-imp="cancel">Mégse</button><button type="button" class="btn p" data-imp="save">Edzés felvétele</button></div>`;
+  if (!$('editdlg').open) $('editdlg').showModal();
+}
+$('editdlg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-imp]'); if (!b) return;
+  if (b.dataset.imp === 'cancel') { $('editdlg').close(); return; }
+  const day = S.plan.days.find((x) => x.id === $('impday').value); if (!day) return;
+  const { items, bad } = parseImport($('imptxt').value, day);
+  if (bad.length) { $('impinfo').style.color = '#c33'; $('impinfo').innerHTML = 'Nem értem ezeket a sorokat:<br>' + bad.map(esc).join('<br>'); return; }
+  if (!items.length) { $('impinfo').textContent = 'Nincs felvehető gyakorlat.'; return; }
+  const now = Date.now(), mins = day.min || 75;
+  const ns = { id: newId(), date: now, t0: now - mins * 60000, day: day.id, dayName: day.name, note: 'Utólag, emlékezetből beillesztett edzés (az eredeti elveszett).', items };
+  const bw = S.settings.bw; if (bw) { const k = estKcal(ns, bw); if (k != null) { ns.kcal = k; ns.kcalNet = Math.max(0, k - restBurn(ns.t0, ns.date, bw)); } }
+  S.sessions.unshift(ns); S.sessions.sort((x, y) => y.date - x.date); save();
+  if (Gym.cloud) Gym.cloud.addSession(clone(ns)).catch(console.warn);
+  $('editdlg').close(); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render();
+  toast('Edzés felvéve (' + items.length + ' gyakorlat)');
+});
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; } catch (e) {}
   const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0'; document.body.appendChild(ta); ta.select();
@@ -1954,6 +2003,7 @@ $('main').addEventListener('click', (e) => {
     case 'logdet': { const id = b.dataset.id; openDet.has(id) ? openDet.delete(id) : openDet.add(id); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); } break;
     case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); if (Gym.cloud) Gym.cloud.addSession(clone(ss)).catch(console.warn); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;
     case 'logedit': openLogEdit(b.dataset.id); break;
+    case 'logimport': openImport(); break;
     case 'logrestore': {
       // elveszett edzés pótlása: új bejegyzés az adott nap legutóbbi edzésének számaival, amit utána a ✎ Javítással igazítasz
       const names = S.plan.days.map((x, i) => (i + 1) + ' = ' + x.name).join(', ');

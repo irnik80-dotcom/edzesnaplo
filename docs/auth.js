@@ -69,7 +69,7 @@ async function start() {
       if (!email()) { err('Írd be az e-mail-címed, és oda küldjük a jelszó-visszaállító levelet.'); return; }
       A.sendPasswordResetEmail(auth, email()).then(() => err('Elküldtük a levelet.')).catch((x) => err(msgOf(x)));
     } else if (id === 'logout') {
-      if (confirm('Kilépsz? Az adataid a felhőben megmaradnak.')) A.signOut(auth);
+      if (confirm((window.hasLiveWorkout && window.hasLiveWorkout() ? '⚠ Folyamatban lévő edzésed van, kilépéskor az elvész! ' : '') + 'Kilépsz? Az adataid a felhőben megmaradnak.')) A.signOut(auth);
     }
   });
   document.addEventListener('submit', (e) => {

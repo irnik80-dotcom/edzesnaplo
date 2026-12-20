@@ -675,10 +675,44 @@ let chartEx = '';
 // ---------- felhő (az auth.js tölti fel) ----------
 const Gym = window.Gym = { cloud: null, who: null };
 let cloudTimer = null;
+// felhős mentés állapota: ha nem sikerül, látszik (jelvény + üzenet), és újrapróbálja
+let syncBad = false, syncRetry = null; const failedSess = new Set();
+function showSyncBadge() {
+  let b = document.getElementById('syncbadge');
+  if (!b) { b = document.createElement('div'); b.id = 'syncbadge'; b.textContent = '⚠ nincs felhős mentés'; b.style.cssText = 'position:fixed;right:10px;top:calc(8px + env(safe-area-inset-top));z-index:25;background:#c33;color:#fff;font:700 12px system-ui;padding:4px 10px;border-radius:999px;display:none;pointer-events:none'; document.body.appendChild(b); }
+  b.style.display = syncBad ? 'block' : 'none';
+}
+function syncFail(e) {
+  console.warn('Felhős mentés sikertelen', e);
+  if (!syncBad) { syncBad = true; toast('⚠ A felhős mentés nem sikerült – az adat a telefonon megvan, újrapróbálom'); }
+  showSyncBadge(); clearTimeout(syncRetry); syncRetry = setTimeout(retryCloud, 15000);
+}
+function syncOk() { if (syncBad && !failedSess.size) { syncBad = false; toast('Felhős mentés újra rendben'); } showSyncBadge(); }
+function track(p, onFail) {
+  let done = false; const t = setTimeout(() => { if (!done) { if (onFail) onFail(); syncFail(new Error('időtúllépés')); } }, 10000);
+  return p.then(() => { done = true; clearTimeout(t); syncOk(); }).catch((e) => { done = true; clearTimeout(t); if (onFail) onFail(); syncFail(e); });
+}
+function retryCloud() {
+  if (!Gym.cloud) return;
+  doPushCloud();
+  for (const id of [...failedSess]) { const x = S.sessions.find((z) => z.id === id); failedSess.delete(id); if (x) pushSess(x, true); }
+}
+window.addEventListener('online', () => { if (syncBad) retryCloud(); });
+// naplóbejegyzés feltöltése (az `edited` időbélyeg dönti el betöltéskor, melyik példány az újabb)
+function pushSess(x, keepStamp) {
+  if (!keepStamp) x.edited = Date.now();
+  if (!Gym.cloud) return;
+  track(Gym.cloud.addSession(clone(x)), () => failedSess.add(x.id)).then(() => { if (!failedSess.has(x.id)) syncOk(); });
+}
+// törlés: a törölt azonosító megmarad, amíg a felhőből ki nem törlődött (különben visszajönne)
+function delSess(id) {
+  S.dels = (S.dels || []).filter((z) => z !== id).concat(id);
+  if (!Gym.cloud) return;
+  track(Gym.cloud.delSession(id).then(() => { S.dels = (S.dels || []).filter((z) => z !== id); save(false); }));
+}
 function doPushCloud() {
   if (!Gym.cloud) return;
-  Gym.cloud.setDoc(clone({ plan: S.plan, settings: S.settings, cur: S.cur, at: S.at, name: (Gym.cloud.me || {}).name || '', email: (Gym.cloud.me || {}).email || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length }))
-    .catch((e) => console.warn('Felhős mentés sikertelen', e));
+  track(Gym.cloud.setDoc(clone({ plan: S.plan, settings: S.settings, cur: S.cur, at: S.at, name: (Gym.cloud.me || {}).name || '', email: (Gym.cloud.me || {}).email || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length })));
 }
 function pushCloud() {
   if (!Gym.cloud) return;
@@ -696,29 +730,42 @@ function save(sync = true) {
 }
 const doneCount = (c) => c && c.sets ? Object.values(c.sets).reduce((a, rows) => a + (rows || []).filter((z) => z && z.d).length, 0) : 0;
 Gym.attach = async (api, uid) => {
-  let loc = S.cur || {};
+  let loc = S.cur || {}, locAt = S.at || 0;
   try { localStorage.setItem(KEY + '.bak', JSON.stringify({ t: Date.now(), S })); } catch (e) {} // biztonsági másolat a felülírás előtt
   const d = await api.getDoc();
   const cs = await api.listSessions();
-  const have = new Set(cs.map((s) => s.id));
+  let merged = cs;
   if (!S.owner || S.owner === uid) {
-    for (const s of S.sessions) if (!have.has(s.id)) { api.addSession(clone(s)).catch(console.warn); cs.push(s); }
+    // naplóbejegyzések: id szerint összefésülve; az újabb (`edited`) példány nyer, a helyi törlések is érvényesek
+    const gone = new Set(S.dels || []), byId = new Map(cs.map((x) => [x.id, x]));
+    for (const x of S.sessions) {
+      if (gone.has(x.id)) continue;
+      const c = byId.get(x.id);
+      if (!c || (x.edited || 0) > (c.edited || 0)) { track(api.addSession(clone(x)), () => failedSess.add(x.id)); byId.set(x.id, x); }
+    }
+    for (const id of gone) { if (byId.has(id)) { byId.delete(id); track(api.delSession(id).then(() => { S.dels = (S.dels || []).filter((z) => z !== id); save(false); })); } else S.dels = (S.dels || []).filter((z) => z !== id); }
+    merged = [...byId.values()];
   } else {
-    S = fresh(); loc = {};
+    S = fresh(); loc = {}; locAt = 0;
   }
+  const localNewer = locAt > ((d && d.at) || 0); // a helyi állapot újabb, mint a felhős (pl. nem ment fel)
   if (d && d.plan && d.plan.days) {
-    S.plan = upgradePlan(d.plan);
-    S.settings = Object.assign({ unit: 'kg', rest: 90 }, d.settings || {});
-    if (S.settings.pass === undefined) S.settings.pass = '2026-11-18';
-    S.cur = d.cur || {};
-    // a telefonon folyamatban lévő edzés nem veszhet el, ha a felhős másolat régebbi (pl. gyenge térerő miatt nem ment fel)
-    for (const [id, c] of Object.entries(loc)) {
-      if (!started(c) || !S.plan.days.some((x) => x.id === id)) continue;
-      const r = S.cur[id];
-      if (!r || !started(r) || doneCount(c) >= doneCount(r)) S.cur[id] = c;
+    if (localNewer && S.plan && S.plan.days) {
+      S.cur = loc; // a helyi terv, beállítások és folyamatban lévő edzés újabbak: megmaradnak, és felkerülnek a felhőbe
+    } else {
+      S.plan = upgradePlan(d.plan);
+      S.settings = Object.assign({ unit: 'kg', rest: 90 }, d.settings || {});
+      if (S.settings.pass === undefined) S.settings.pass = '2026-11-18';
+      S.cur = d.cur || {};
+      // a telefonon folyamatban lévő edzés nem veszhet el, ha a felhős másolat régebbi
+      for (const [id, c] of Object.entries(loc)) {
+        if (!started(c) || !S.plan.days.some((x) => x.id === id)) continue;
+        const r = S.cur[id];
+        if (!r || !started(r) || doneCount(c) >= doneCount(r)) S.cur[id] = c;
+      }
     }
   }
-  S.sessions = cs.sort((a, b) => b.date - a.date);
+  S.sessions = merged.sort((a, b) => b.date - a.date);
   S.owner = uid;
   for (const s of S.sessions) if (fixPlusLeak(s)) api.addSession(clone(s)).catch(console.warn);
   fixCurLeak();
@@ -730,7 +777,20 @@ Gym.attach = async (api, uid) => {
   // admin: ha a Firestore-szabályok engedik a többiek listázását
   if (api.adminList) api.adminList().then((list) => { Gym.admin = list; render(); }).catch(() => { Gym.admin = null; });
 };
-Gym.detach = () => { Gym.cloud = null; Gym.admin = null; ADM = null; S = fresh(); save(false); render(); };
+Gym.detach = () => {
+  try { localStorage.setItem(KEY + '.bak', JSON.stringify({ t: Date.now(), S })); } catch (e) {} // kilépés előtt biztonsági másolat
+  Gym.cloud = null; Gym.admin = null; ADM = null; S = fresh(); save(false); render();
+};
+window.hasLiveWorkout = () => Object.values(S.cur || {}).some(started);
+// több megnyitott lap/ablak: ha egy másik lap újabb állapotot mentett, ez átveszi (a régi lap ne írja felül)
+function adoptStored() {
+  try {
+    const x = JSON.parse(localStorage.getItem(KEY));
+    if (x && x.plan && x.plan.days && (x.at || 0) > (S.at || 0)) { S = Object.assign(fresh(), x); render(); }
+  } catch (e) {}
+}
+window.addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) adoptStored(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') adoptStored(); });
 Gym.pending = true; // amíg a Firebase meg nem mondja, be vagyunk-e lépve
 Gym.setWho = (name, msg) => {
   Gym.pending = false; Gym.who = name || null; Gym.msg = msg || '';
@@ -941,9 +1001,9 @@ $('editdlg').addEventListener('click', (e) => {
     }
     if (bw && ss.t0) { const k = estKcal(ss, bw); if (k != null) { ss.kcal = k; ss.kcalNet = Math.max(0, k - restBurn(ss.t0, ss.date, bw, ss.pz)); } }
     if (bw) for (const t of touched) if (t.t0) { const k = estKcal(t, bw); if (k != null) { t.kcal = k; t.kcalNet = Math.max(0, k - restBurn(t.t0, t.date, bw, t.pz)); } }
-    if (!ss.items.length) { S.sessions = S.sessions.filter((x) => x.id !== ss.id); if (Gym.cloud) Gym.cloud.delSession(ss.id).catch(console.warn); }
+    if (!ss.items.length) { S.sessions = S.sessions.filter((x) => x.id !== ss.id); if (Gym.cloud) delSess(ss.id); }
     S.sessions.sort((a, b) => b.date - a.date);
-    save(); if (Gym.cloud) { if (ss.items.length) Gym.cloud.addSession(clone(ss)).catch(console.warn); for (const t of touched) Gym.cloud.addSession(clone(t)).catch(console.warn); }
+    save(); if (Gym.cloud) { if (ss.items.length) pushSess(ss); for (const t of touched) pushSess(t); }
     $('editdlg').close(); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); toast('Napló javítva');
   }
 });
@@ -1130,7 +1190,7 @@ function finishDay(day) {
   S.sessions.unshift(sess);
   const moved = S.settings.autoOrder !== false && learnOrder(day);
   delete S.cur[day.id];
-  if (Gym.cloud) Gym.cloud.addSession(clone(sess)).catch((e) => console.warn(e));
+  if (Gym.cloud) pushSess(sess);
   save(); keepAwake(false);
   render();
   celebrate(sess);
@@ -1461,11 +1521,11 @@ $('restgrid').addEventListener('click', (e) => { const b = e.target.closest('[da
 $('restok').onclick = () => { if ($('restcustom').value !== '') setRest(+$('restcustom').value); };
 $('restx').onclick = () => $('restdlg').close();
 $('done').addEventListener('change', (e) => {
-  if (e.target.id === 'donenote') { const ss = S.sessions[0]; if (ss) { ss.note = e.target.value.trim(); save(); if (Gym.cloud) Gym.cloud.addSession(clone(ss)).catch(console.warn); } return; }
+  if (e.target.id === 'donenote') { const ss = S.sessions[0]; if (ss) { ss.note = e.target.value.trim(); save(); if (Gym.cloud) pushSess(ss); } return; }
   if (e.target.id !== 'donebw') return;
   const kg = +e.target.value; if (!kg) return;
   setBW(kg);
-  for (const x of S.sessions) if (x.kcal == null) { const k = estKcal(x, kg); if (k != null) { x.kcal = k; x.kcalNet = Math.max(0, k - restBurn(x.t0, x.date, kg, x.pz)); if (Gym.cloud) Gym.cloud.addSession(clone(x)).catch(console.warn); } }
+  for (const x of S.sessions) if (x.kcal == null) { const k = estKcal(x, kg); if (k != null) { x.kcal = k; x.kcalNet = Math.max(0, k - restBurn(x.t0, x.date, kg, x.pz)); if (Gym.cloud) pushSess(x); } }
   save(); $('donekcal').textContent = '~' + (S.sessions[0].kcal ?? '?'); if (S.sessions[0].kcalNet != null) $('donenet').textContent = '(nettó ~' + S.sessions[0].kcalNet + ')'; const box = e.target.closest('.f'); e.target.id = ''; if (box) setTimeout(() => box.isConnected && box.remove(), 0);
 });
 $('swapdlg').addEventListener('click', (e) => { const b = e.target.closest('[data-sw]'); if (b) doSwap(b.dataset.sw); });
@@ -1489,7 +1549,7 @@ function genDemo() {
     });
     const sess = { id: 'demo-' + newId(), demo: true, date: date + dur, t0: date, day: day.id, dayName: day.name, items };
     S.sessions.push(sess);
-    if (Gym.cloud) Gym.cloud.addSession(clone(sess)).catch(console.warn);
+    if (Gym.cloud) pushSess(sess);
   }
   S.sessions.sort((a, b) => b.date - a.date);
   return N;
@@ -1660,7 +1720,7 @@ $('editdlg').addEventListener('click', (e) => {
   const ns = { id: newId(), date: now, t0: now - mins * 60000, day: day.id, dayName: day.name, note: 'Utólag, emlékezetből beillesztett edzés (az eredeti elveszett).', items };
   const bw = S.settings.bw; if (bw) { const k = estKcal(ns, bw); if (k != null) { ns.kcal = k; ns.kcalNet = Math.max(0, k - restBurn(ns.t0, ns.date, bw)); } }
   S.sessions.unshift(ns); S.sessions.sort((x, y) => y.date - x.date); save();
-  if (Gym.cloud) Gym.cloud.addSession(clone(ns)).catch(console.warn);
+  if (Gym.cloud) pushSess(ns);
   $('editdlg').close(); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render();
   toast('Edzés felvéve (' + items.length + ' gyakorlat)');
 });
@@ -2001,7 +2061,7 @@ $('main').addEventListener('click', (e) => {
     case 'exnew': openEx(day, -1); break;
     case 'logadd': openLogAdd(b.dataset.id); break;
     case 'logdet': { const id = b.dataset.id; openDet.has(id) ? openDet.delete(id) : openDet.add(id); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); } break;
-    case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); if (Gym.cloud) Gym.cloud.addSession(clone(ss)).catch(console.warn); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;
+    case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); if (Gym.cloud) pushSess(ss); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;
     case 'logedit': openLogEdit(b.dataset.id); break;
     case 'logimport': openImport(); break;
     case 'logrestore': {
@@ -2016,7 +2076,7 @@ $('main').addEventListener('click', (e) => {
         items: prev.items.map((it) => Object.assign(clone(it), { sets: it.sets.map((z) => { const c = Object.assign({}, z); delete c.t; return c; }) })) };
       const bw = S.settings.bw; if (bw) { const k = estKcal(ns, bw); if (k != null) { ns.kcal = k; ns.kcalNet = Math.max(0, k - restBurn(ns.t0, ns.date, bw)); } }
       S.sessions.unshift(ns); S.sessions.sort((x, y) => y.date - x.date); save();
-      if (Gym.cloud) Gym.cloud.addSession(clone(ns)).catch(console.warn);
+      if (Gym.cloud) pushSess(ns);
       if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render();
       toast('Pótolt edzés felvéve: nyomd meg a ✎ gombot a javításhoz');
     } break;
@@ -2033,11 +2093,11 @@ $('main').addEventListener('click', (e) => {
       first.edited = Date.now(); delete first.kcal; delete first.kcalNet;
       const bw = S.settings.bw; if (bw && first.t0) { const k = estKcal(first, bw); if (k != null) { first.kcal = k; first.kcalNet = Math.max(0, k - restBurn(first.t0, first.date, bw, first.pz)); } }
       S.sessions = S.sessions.filter((x) => x.id !== second.id); S.sessions.sort((x, y) => y.date - x.date); save();
-      if (Gym.cloud) { Gym.cloud.addSession(clone(first)).catch(console.warn); Gym.cloud.delSession(second.id).catch(console.warn); }
+      if (Gym.cloud) { pushSess(first); delSess(second.id); }
       if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); toast('Edzések összevonva');
     } break;
     case 'gfilter': { const g = b.dataset.g; if (g === 'Mind') dayFilter.clear(); else dayFilter.has(g) ? dayFilter.delete(g) : dayFilter.add(g); render(); } break;
-    case 'logdel': if (confirm('Törlöd ezt az edzést a naplóból?')) { S.sessions = S.sessions.filter((s) => s.id !== b.dataset.id); if (Gym.cloud) Gym.cloud.delSession(b.dataset.id).catch(console.warn); save(); render(); } break;
+    case 'logdel': if (confirm('Törlöd ezt az edzést a naplóból?')) { S.sessions = S.sessions.filter((s) => s.id !== b.dataset.id); if (Gym.cloud) delSess(b.dataset.id); save(); render(); } break;
     case 'unit': S.settings.unit = b.dataset.u; save(); render(); break;
     case 'exunit': ex.unit = exU(ex) === 'lb' ? 'kg' : 'lb'; save(); render(); break;
     case 'dup': case 'ddown': { const d = S.plan.days, j = act === 'dup' ? i - 1 : i + 1; [d[i], d[j]] = [d[j], d[i]]; save(); render(); break; }
@@ -2051,7 +2111,7 @@ $('main').addEventListener('click', (e) => {
     case 'reset': { const k = $('tplsel').value; if (confirm(`Betöltöd: ${PLANS[k].name}? A mostani terved lecserélődik. A napló megmarad, és az azonos nevű gyakorlatok a legutóbbi súlyodat és az előzményeidet viszik tovább.`)) { S.plan = adoptPlan(clone(PLANS[k].plan), S.plan); S.cur = {}; S.tab = S.lastDay = S.plan.days[0].id; save(); render(); window.scrollTo(0, 0); toast('Terv betöltve'); } break; }
     case 'admuser': ADM = { uid: b.dataset.uid, view: 'log', data: null }; render(); loadAdm(); break;
     case 'demo': { const n = genDemo(); save(); render(); toast(n + ' teszt edzés hozzáadva'); break; }
-    case 'demodel': { const del = S.sessions.filter((x) => x.demo); S.sessions = S.sessions.filter((x) => !x.demo); if (Gym.cloud) for (const x of del) Gym.cloud.delSession(x.id).catch(console.warn); save(); render(); toast('Teszt edzések törölve'); break; }
+    case 'demodel': { const del = S.sessions.filter((x) => x.demo); S.sessions = S.sessions.filter((x) => !x.demo); if (Gym.cloud) for (const x of del) delSess(x.id); save(); render(); toast('Teszt edzések törölve'); break; }
     case 'hardreload': (async () => { try { const rs = await navigator.serviceWorker.getRegistrations(); for (const r of rs) await r.update(); const ks = await caches.keys(); for (const k of ks) await caches.delete(k); } catch (x) {} location.reload(); })(); break;
     case 'passadd': {
       // hosszabbítás a mostani lejárattól (ha már lejárt, mától)
@@ -2099,7 +2159,7 @@ function importFile(f) {
     if (!confirm('Betöltöd a fájlt? A terv lecserélődik, a napló bejegyzései hozzáadódnak a meglévőkhöz.')) return;
     S.plan = upgradePlan(d.plan); if (d.settings) S.settings = Object.assign(S.settings, d.settings);
     const have = new Set(S.sessions.map((s) => s.id));
-    for (const s of d.sessions || []) if (!have.has(s.id)) { S.sessions.push(s); if (Gym.cloud) Gym.cloud.addSession(clone(s)).catch(console.warn); }
+    for (const s of d.sessions || []) if (!have.has(s.id)) { S.sessions.push(s); if (Gym.cloud) pushSess(s); }
     S.sessions.sort((a, b) => b.date - a.date);
     save(); render(); toast('Betöltve');
   }).catch((e) => alert('A fájl nem tölthető be: ' + e.message));
@@ -2169,7 +2229,7 @@ function saveLogAdd(sid) {
   let pe = null; for (const d of S.plan.days) for (const ex of d.ex) if (!pe && ex.name.toLowerCase() === name.toLowerCase()) pe = ex;
   sess.items.push({ ex: pe ? pe.id : 'x' + newId(), name, pair: f.pair.checked, side: f.side.checked, bw: w == null, u, sets, late: 1 });
   { const kg = S.settings.bw; const k = kg && sess.t0 ? estKcal(sess, kg) : null; if (k != null) { sess.kcal = k; sess.kcalNet = Math.max(0, k - restBurn(sess.t0, sess.date, kg, sess.pz)); } }
-  save(); if (Gym.cloud) Gym.cloud.addSession(clone(sess)).catch(console.warn);
+  save(); if (Gym.cloud) pushSess(sess);
   render(); toast('Hozzáadva: ' + name);
 }
 $('exdlg').addEventListener('close', () => {

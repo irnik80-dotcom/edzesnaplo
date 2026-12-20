@@ -286,7 +286,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-20 09:10 UTC';
+const APPVER = '2026-12-20 09:12 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -675,33 +675,48 @@ let chartEx = '';
 // ---------- felhő (az auth.js tölti fel) ----------
 const Gym = window.Gym = { cloud: null, who: null };
 let cloudTimer = null;
+function doPushCloud() {
+  if (!Gym.cloud) return;
+  Gym.cloud.setDoc(clone({ plan: S.plan, settings: S.settings, cur: S.cur, at: S.at, name: (Gym.cloud.me || {}).name || '', email: (Gym.cloud.me || {}).email || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length }))
+    .catch((e) => console.warn('Felhős mentés sikertelen', e));
+}
 function pushCloud() {
   if (!Gym.cloud) return;
   clearTimeout(cloudTimer);
-  cloudTimer = setTimeout(() => {
-    Gym.cloud.setDoc(clone({ plan: S.plan, settings: S.settings, cur: S.cur, at: S.at, name: (Gym.cloud.me || {}).name || '', email: (Gym.cloud.me || {}).email || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length }))
-      .catch((e) => console.warn('Felhős mentés sikertelen', e));
-  }, 1200);
+  cloudTimer = setTimeout(() => { cloudTimer = null; doPushCloud(); }, 1200);
 }
+// ha az oldal háttérbe kerül vagy bezáródik, a függő mentés azonnal elmegy (ne vesszen el az edzés közbeni állapot)
+function flushCloud() { if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; doPushCloud(); } }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushCloud(); });
+window.addEventListener('pagehide', flushCloud);
 function save(sync = true) {
   S.at = Date.now();
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
   if (sync) pushCloud();
 }
+const doneCount = (c) => c && c.sets ? Object.values(c.sets).reduce((a, rows) => a + (rows || []).filter((z) => z && z.d).length, 0) : 0;
 Gym.attach = async (api, uid) => {
+  let loc = S.cur || {};
+  try { localStorage.setItem(KEY + '.bak', JSON.stringify({ t: Date.now(), S })); } catch (e) {} // biztonsági másolat a felülírás előtt
   const d = await api.getDoc();
   const cs = await api.listSessions();
   const have = new Set(cs.map((s) => s.id));
   if (!S.owner || S.owner === uid) {
     for (const s of S.sessions) if (!have.has(s.id)) { api.addSession(clone(s)).catch(console.warn); cs.push(s); }
   } else {
-    S = fresh();
+    S = fresh(); loc = {};
   }
   if (d && d.plan && d.plan.days) {
     S.plan = upgradePlan(d.plan);
     S.settings = Object.assign({ unit: 'kg', rest: 90 }, d.settings || {});
     if (S.settings.pass === undefined) S.settings.pass = '2026-11-18';
     S.cur = d.cur || {};
+    // a telefonon folyamatban lévő edzés nem veszhet el, ha a felhős másolat régebbi (pl. gyenge térerő miatt nem ment fel)
+    for (const [id, c] of Object.entries(loc)) {
+      if (!started(c) || !S.plan.days.some((x) => x.id === id)) continue;
+      const r = S.cur[id];
+      if (!r || !started(r) || doneCount(c) >= doneCount(r)) S.cur[id] = c;
+    }
   }
   S.sessions = cs.sort((a, b) => b.date - a.date);
   S.owner = uid;

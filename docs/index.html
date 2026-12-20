@@ -286,7 +286,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-20 09:12 UTC';
+const APPVER = '2026-12-20 09:15 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -1611,7 +1611,7 @@ function renderLog(X) {
   const wk = weekCard(X);
   if (!X.sessions.length) return wk + `<div class="empty">Még nincs elmentett edzés. Pipáld ki a sorozatokat, majd nyomd meg az „Edzés befejezése” gombot.</div>`;
   LOGX = X;
-  return wk + `<div class="logsearch"><input type="search" id="logq" placeholder="🔍 Keresés: gyakorlat, nap vagy dátum (pl. hip thrust, A nap, nov. 19)" value="${esc(logQ)}" autocomplete="off"></div><div class="row" style="margin:6px 0 10px"><button class="btn s" data-act="logcopyall">📋 Teljes napló másolása (részletes is)</button></div><div id="loglist">${logList(X)}</div>`;
+  return wk + `<div class="logsearch"><input type="search" id="logq" placeholder="🔍 Keresés: gyakorlat, nap vagy dátum (pl. hip thrust, A nap, nov. 19)" value="${esc(logQ)}" autocomplete="off"></div><div class="row" style="margin:6px 0 10px"><button class="btn s" data-act="logcopyall">📋 Teljes napló másolása (részletes is)</button> <button class="btn s" data-act="logrestore">➕ Elveszett edzés pótlása</button></div><div id="loglist">${logList(X)}</div>`;
 }
 // ---------- napló: keresés + részletes nézet ----------
 let logQ = '', LOGX = null; const openDet = new Set();
@@ -1954,6 +1954,22 @@ $('main').addEventListener('click', (e) => {
     case 'logdet': { const id = b.dataset.id; openDet.has(id) ? openDet.delete(id) : openDet.add(id); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); } break;
     case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); if (Gym.cloud) Gym.cloud.addSession(clone(ss)).catch(console.warn); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;
     case 'logedit': openLogEdit(b.dataset.id); break;
+    case 'logrestore': {
+      // elveszett edzés pótlása: új bejegyzés az adott nap legutóbbi edzésének számaival, amit utána a ✎ Javítással igazítasz
+      const names = S.plan.days.map((x, i) => (i + 1) + ' = ' + x.name).join(', ');
+      const pick = prompt('Melyik nap edzését pótoljuk? (' + names + ')', String(Math.max(1, S.plan.days.findIndex((x) => x.id === S.tab) + 1)));
+      if (pick == null) break;
+      const dd = S.plan.days[(parseInt(pick, 10) || 0) - 1]; if (!dd) { toast('Nincs ilyen nap'); break; }
+      const prev = S.sessions.find((x) => x.day === dd.id); if (!prev) { toast('Ehhez a naphoz még nincs korábbi edzés'); break; }
+      const now = Date.now(), mins = Math.max(30, Math.round(prev.t0 ? actMin(prev.t0, prev.date, prev.pz) : 75));
+      const ns = { id: newId(), date: now, t0: now - mins * 60000, day: dd.id, dayName: dd.name, note: 'PÓTOLT edzés: a súlyok és ismétlések az előző alkalomból átvéve, javítsd a ✎ gombbal.',
+        items: prev.items.map((it) => Object.assign(clone(it), { sets: it.sets.map((z) => { const c = Object.assign({}, z); delete c.t; return c; }) })) };
+      const bw = S.settings.bw; if (bw) { const k = estKcal(ns, bw); if (k != null) { ns.kcal = k; ns.kcalNet = Math.max(0, k - restBurn(ns.t0, ns.date, bw)); } }
+      S.sessions.unshift(ns); S.sessions.sort((x, y) => y.date - x.date); save();
+      if (Gym.cloud) Gym.cloud.addSession(clone(ns)).catch(console.warn);
+      if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render();
+      toast('Pótolt edzés felvéve: nyomd meg a ✎ gombot a javításhoz');
+    } break;
     case 'logcopy': case 'logcopyall': { const X = LOGX || { sessions: S.sessions, plan: S.plan }; const t = logText(X, act === 'logcopy' ? [b.dataset.id] : null); copyText(t).then((ok) => toast(ok ? 'Vágólapra másolva (' + t.length.toLocaleString('hu-HU') + ' karakter)' : 'Nem sikerült a másolás')); break; }
     case 'logmerge': {
       const a = S.sessions.find((x) => x.id === b.dataset.id), o = a && dupOf(S, a); if (!a || !o) break;

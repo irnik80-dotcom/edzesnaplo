@@ -286,7 +286,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-20 14:33 UTC';
+const APPVER = '2026-12-21 07:33 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -573,6 +573,44 @@ const ATTILA_1119 = { days: [
     { id: 'yc23', name: 'Chin-up – 2. kör', sets: 2, reps: '2', w: null, rest: 90, q: 'chin up', note: 'Ha kevés az idő, ez maradhat el elsőként (a hát így is bőven kap).' }
   ] }
 ] };
+// 2026.12.21.: B és C nap átszervezve a tapasztalatok alapján (prioritás: mell, váll, kar, hát; kevesebb hát/napi gyakorlat; szuperszett nélkül)
+// jelölés a megjegyzésben: ⭐ ne hagyd ki · ◻ normál · ○ ha marad idő (a nap végén); a sorrend javaslat, egy blokkon belül bármi jöhet
+const ATTILA_1221 = { days: [
+  ATTILA_1119.days[0],
+  { id: 'yb', tab: 'B', name: 'B nap', sub: 'hétköznap · mell + váll + kar + hát', min: 90, ex: [
+    { id: 'zb1', name: 'Oldalemelés súlyzóval', sets: 3, reps: '12–15', w: 6, rest: 60, q: 'seated dumbbell lateral raise', note: '⭐ Az edzés elején, frissen. Ülve, könnyű súllyal.' },
+    { id: 'zb2', name: 'Ferde padon nyomás rúddal', sets: 3, reps: '6–8', w: 40, wu: 1, rest: 120, q: 'incline barbell bench press', note: '⭐ Mell. Ha foglalt a pad: ferde padon nyomás súlyzóval.', alts: [{ name: 'Ferde padon nyomás súlyzóval', q: 'incline dumbbell press form', w: 15, reps: '8–10' }] },
+    { id: 'zb3', name: 'Tárcsás ferde mellnyomó gép', sets: 3, reps: '8–10', w: 20, side: true, rest: 90, q: 'incline plate loaded chest press', note: '⭐ Mell.' },
+    { id: 'zb4', name: 'Tricepsz letolás kötéllel', sets: 3, reps: '10–12', w: 25, rest: 60, q: 'rope triceps pushdown', note: '⭐ Tricepsz.' },
+    { id: 'zb5', name: 'Tricepsz nyújtás fej fölött (kábel)', sets: 3, reps: '12', w: 20, rest: 60, q: 'overhead cable triceps extension', note: '⭐ Tricepsz.' },
+    { id: 'zb6', name: 'Lehúzás széles fogással', sets: 3, reps: '8–10', w: 42, rest: 90, q: 'wide grip lat pulldown', note: '⭐ Ne hagyd ki. Ha foglalt: váltott karos kábeles lehúzás.', alts: [{ name: 'Váltott karos kábeles lehúzás', q: 'alternating single arm cable lat pulldown', w: 42, reps: '10' }] },
+    { id: 'zb7', name: 'Kábeles mellrepülés', sets: 3, reps: '12–15', w: 10, side: true, rest: 60, q: 'cable fly form', note: '◻ Mell.' },
+    { id: 'zb8', name: 'Bicepsz kábelen', sets: 3, reps: '10–12', w: 20, rest: 60, q: 'cable curl form', note: '◻ Kar, a hátmunka előtt, frissen. Ha foglalt: kalapács bicepsz súlyzóval.' },
+    { id: 'zb9', name: 'Chin-up', sets: 2, reps: '2', w: null, rest: 90, q: 'chin up', note: '◻ Hát.' },
+    { id: 'zb10', name: 'Gépi evezés szűk fogással', sets: 3, reps: '10–12', w: 42, rest: 90, q: 'seated cable row v bar', note: '◻ Hát. Ha foglalt: egykezes súlyzós evezés.', alts: [{ name: 'Egykezes súlyzós evezés', q: 'one arm dumbbell row', w: 22, reps: '10' }] },
+    { id: 'zb11', name: 'Lábtolás gépen', sets: 3, reps: '10–12', w: 104.33, unit: 'lb', rest: 120, q: 'leg press form', note: '◻ Láb.' },
+    { id: 'zb12', name: 'Tárogató gép háttal (fordított)', sets: 3, reps: '10–12', w: 63.5, unit: 'lb', rest: 60, q: 'reverse pec deck rear delt fly', note: '○ Ha marad idő.' },
+    { id: 'zb13', name: 'Combhajlító gép', sets: 3, reps: '10–12', w: 65, rest: 75, q: 'seated leg curl machine', note: '○ Ha marad idő.' },
+    { id: 'zb14', name: 'Kábeles hasprés térdelve', sets: 3, reps: '12–15', w: 30, rest: 60, q: 'kneeling cable crunch', note: '○ Ha marad idő.' }
+  ] },
+  { id: 'yc', tab: 'C', name: 'C nap', sub: 'vasárnap · felhúzás + mell + váll + kar + hát', min: 120, ex: [
+    { id: 'zc1', name: 'Chin-up', sets: 2, reps: '2', w: null, rest: 90, q: 'chin up', note: '◻ Bemelegítő kör a felhúzás előtt.' },
+    { id: 'zc2', name: 'Felhúzás', sets: 3, reps: '5', w: 90, wu: 2, rest: 150, q: 'conventional deadlift', note: '⭐ Hosszú pihenővel; a bemelegítő sorozatok előbb.' },
+    { id: 'zc3', name: 'Oldalemelés súlyzóval', sets: 3, reps: '12–15', w: 6, rest: 60, q: 'seated dumbbell lateral raise', note: '⭐ Váll. Ülve, könnyű súllyal.' },
+    { id: 'zc4', name: 'Ferde padon nyomás rúddal', sets: 4, reps: '6–8', w: 40, wu: 1, rest: 120, q: 'incline barbell bench press', note: '⭐ Mell. Ha foglalt a pad: ferde padon nyomás súlyzóval.', alts: [{ name: 'Ferde padon nyomás súlyzóval', q: 'incline dumbbell press form', w: 15, reps: '8–10' }] },
+    { id: 'zc5', name: 'Tárcsás mellnyomó gép', sets: 3, reps: '8–10', w: 20, rest: 90, q: 'plate loaded chest press', note: '◻ Mell.' },
+    { id: 'zc6', name: 'Kábeles mellrepülés', sets: 3, reps: '12–15', w: 10, side: true, rest: 60, q: 'cable fly form', note: '◻ Mell.' },
+    { id: 'zc7', name: 'Tricepsz letolás kötéllel', sets: 3, reps: '12', w: 25, rest: 60, q: 'rope triceps pushdown', note: '⭐ Tricepsz.' },
+    { id: 'zc8', name: 'Tricepsz nyújtás fej fölött (kábel)', sets: 3, reps: '12', w: 20, rest: 60, q: 'overhead cable triceps extension', note: '⭐ Tricepsz.' },
+    { id: 'zc9', name: 'Kalapács bicepsz', sets: 3, reps: '12', w: 12, rest: 60, q: 'dumbbell hammer curl', note: '◻ Kar, a hátmunka előtt.' },
+    { id: 'zc10', name: 'Lehúzás széles fogással', sets: 3, reps: '8–10', w: 42, rest: 90, q: 'wide grip lat pulldown', note: '⭐ Ne hagyd ki. Ha foglalt: váltott karos kábeles lehúzás.', alts: [{ name: 'Váltott karos kábeles lehúzás', q: 'alternating single arm cable lat pulldown', w: 42, reps: '10' }] },
+    { id: 'zc11', name: 'Gépi evezés mellkastámasszal', sets: 3, reps: '10–12', w: 40, rest: 90, q: 'chest supported machine row', note: '◻ Hát.' },
+    { id: 'zc12', name: 'Tárogató gép háttal (fordított)', sets: 3, reps: '10–12', w: 63.5, unit: 'lb', rest: 60, q: 'reverse pec deck rear delt fly', note: '◻ Hátsó váll.' },
+    { id: 'zc13', name: 'Térdelő face pull kötéllel (csuklyára)', sets: 3, reps: '10', w: 42, rest: 60, q: 'half kneeling face pull rope', note: '○ Ha marad idő.' },
+    { id: 'zc14', name: 'Combhajlító gép', sets: 3, reps: '12–15', w: 60, rest: 75, q: 'seated leg curl machine', note: '○ Ha marad idő.' },
+    { id: 'zc15', name: 'Függő térdemelés', sets: 3, reps: '10–12', w: null, rest: 60, q: 'hanging knee raise', note: '○ Ha marad idő.' }
+  ] }
+] };
 { const vm = new Map(); for (const P of [ATTILA_FULL, ATTILA_ABC, ATTILA_FB]) for (const d of P.days) for (const ex of d.ex) { if (ex.video) vm.set(ex.name, ex.video); for (const x of ex.alts || []) if (x.video) vm.set(x.name, x.video); }
   for (const l of LIBRARY) if (!vm.has(l.name)) vm.set(l.name, l.video);
   const fill = (x) => { if (!x.video) x.video = vm.get(x.name) || vm.get(x.name.replace(/ – 2\. kör$/, '')) || VIDMAP[x.q] || ''; };
@@ -583,7 +621,7 @@ const MONIKA_1119 = {"days": [{"id": "ma", "tab": "A", "name": "A nap", "sub": "
   for (const l of LIBRARY) if (!vm.has(l.name)) vm.set(l.name, l.video);
   const fill = (x) => { if (!x.video) x.video = vm.get(x.name) || vm.get(x.name.replace(/ – .*$/, '')) || VIDMAP[x.q] || ''; };
   for (const d of MONIKA_1119.days) for (const ex of d.ex) { fill(ex); (ex.alts || []).forEach(fill); } }
-const PLANS = { monika1119: { name: 'Mónika – 2026.11.19.', plan: MONIKA_1119 }, monika: { name: 'Mónika – felsőtest A/B/C (régi)', plan: DEFAULT_PLAN }, attila1119: { name: 'Attila – 2026.11.19.', plan: ATTILA_1119 } };
+const PLANS = { monika1119: { name: 'Mónika – 2026.11.19.', plan: MONIKA_1119 }, monika: { name: 'Mónika – felsőtest A/B/C (régi)', plan: DEFAULT_PLAN }, attila1119: { name: 'Attila – 2026.11.19.', plan: ATTILA_1119 }, ati2612: { name: 'Ati2612', plan: ATTILA_1221 } };
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);

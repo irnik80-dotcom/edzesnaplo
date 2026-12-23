@@ -243,6 +243,7 @@ h1.pass.exp{color:var(--del)}
 </dialog>
 
 <dialog id="done"></dialog>
+<dialog id="sugdlg"></dialog>
 <dialog id="editdlg"></dialog>
 <dialog id="swapdlg"></dialog>
 
@@ -290,7 +291,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-23 13:13 UTC';
+const APPVER = '2026-12-23 13:20 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -1109,6 +1110,34 @@ function setSuggest(day, ex, s) {
     return 'Jó ' + s.r + ' ism. – tartsd a ' + wtxt(s.w) + '-t, a cél: ' + hi + ' ism.';
   } catch (e) { return ''; }
 }
+// ---------- javaslatok ablak: gyakorlatonként mai cél / következő lépés ----------
+function exAdvice(day, ex) {
+  const work = setRows(day, ex).filter((x) => !x.wu), dn = work.filter((x) => x.d);
+  if (dn.length) {
+    const t = setSuggest(day, ex, dn[dn.length - 1]);
+    return t ? { st: dn.length + '/' + work.length + ' kész', t } : null;
+  }
+  const lo = lastOf(ex.alt || ex.id) || lastOf(ex.id); if (!lo) return null;
+  const [rl, hi] = range(ex.reps); const ws = lo.it.sets.filter((z) => !z.wu && z.r); if (!ws.length || !hi) return null;
+  const u = exU(ex), when = fmtDate(lo.s.date);
+  if (ex.assist) return null;
+  const rs = ws.map((z) => z.r).join(', ');
+  if (isBW(ex)) return { st: 'legutóbb ' + when, t: 'Legutóbb ' + rs + ' ism. – ' + (ws.every((z) => z.r >= hi) ? 'ma próbálj eggyel többet.' : 'ma a cél ugyanennyi vagy +1.') };
+  const w = Math.max(...ws.map((z) => z.w || 0)); if (!w) return null;
+  const nw = w + (u === 'lb' ? 5 / LB : sugStep(w)), wt = (kg) => toU(kg, u) + ' ' + u;
+  const prev = 'Legutóbb ' + wt(w) + ' × ' + rs + '. ';
+  if (ws.length >= 2 && ws.every((z) => z.r >= hi)) return { st: 'emelj', t: prev + 'Mind elérte a ' + hi + '-t → mai cél: ' + wt(nw) + '.' };
+  if (ws.some((z) => z.r < rl)) return { st: 'tartsd', t: prev + 'Cél alatt volt → maradj ' + wt(w) + '-nál, ' + rl + '–' + hi + ' ism.' };
+  return { st: 'tartsd', t: prev + 'Maradj ' + wt(w) + '-nál, a cél mind ' + hi + ' ism.' };
+}
+function openSugs(day) {
+  const rows = dayEx(day).filter((ex) => !isSkip(day, ex)).map((ex) => ({ ex, a: exAdvice(day, ex) })).filter((x) => x.a);
+  $('sugdlg').innerHTML = `<h2>💡 Javaslatok</h2><div class="meta">${esc(day.name)} · a legutóbbi edzéseid és a mai sorozatok alapján</div>` +
+    (rows.length ? `<div style="max-height:62vh;overflow:auto;margin:10px 0">` + rows.map((x) => `<div style="padding:9px 0;border-top:1px solid var(--line,rgba(128,128,128,.25))"><b>${esc(x.ex.name)}</b> <small style="opacity:.6">· ${esc(x.a.st)}</small><div style="font-size:14px;margin-top:3px">${esc(x.a.t)}</div></div>`).join('') + `</div>`
+      : `<div class="empty">Még nincs mire javaslatot adni: kell egy korábbi edzés vagy egy kipipált sorozat.</div>`) +
+    `<button class="btn p big" onclick="this.closest('dialog').close()">Bezár</button>`;
+  $('sugdlg').showModal();
+}
 function startRest(sec) {
   if (!sec) return;
   restLen = sec; restEnd = Date.now() + sec * 1000;
@@ -1523,7 +1552,7 @@ function renderDay(day) {
     <div><h2>${esc(day.name)}</h2><div class="hs">${esc(day.sub || '')}</div></div></div>
     <div class="stats"><div><b>${day.ex.filter((x) => !isSkip(day, x)).length}</b>gyakorlat</div><div><b>${pr.done}/${pr.all}</b>sorozat</div><div><b id="elapsed">${started(c) ? elapsed(c.t0, c.pz) : '–'}</b>${started(c) ? (isPaused(c) ? '⏸ szünet' : 'eltelt') : 'még nem kezdted'}</div>${started(c) ? `<div><b><span id="livekcal">${liveKcal(day) != null ? '~' + liveKcal(day) : '?'}</span><small style="font-size:14px;opacity:.75"> / <span id="livenet">${liveNet(day) != null ? liveNet(day) : '?'}</span></small></b>kcal 🔥 / nettó</div>` : ''}</div>
     ${!started(c) && !editMode && day.ex.length ? '<button class="hbtn" data-act="start">Edzés indítása</button>' : ''}${started(c) && !editMode ? `<button class="hbtn" data-act="pause">${isPaused(c) ? '▶ Folytatás' : '⏸ Szünet'}</button>` : ''}</section>`;
-  h += `<button class="edit" data-act="edit">${editMode ? '✓ Kész' : '✎ Szerkesztés'}</button><button class="edit" data-act="exnew" style="margin-right:6px">+ Gyakorlat</button><h2 style="margin-bottom:12px">Gyakorlatok</h2>`;
+  h += `<button class="edit" data-act="edit">${editMode ? '✓ Kész' : '✎ Szerkesztés'}</button><button class="edit" data-act="exnew" style="margin-right:6px">+ Gyakorlat</button><button class="edit" data-act="sugs" style="margin-right:6px">💡 Javaslatok</button><h2 style="margin-bottom:12px">Gyakorlatok</h2>`;
   if (!day.ex.length) h += `<div class="empty">Még nincs gyakorlat ezen a napon.<br>Nyomd meg a ✎ Szerkesztés gombot.</div>`;
   const isDone = (ex) => { const w = setRows(day, ex).filter((s) => !s.wu); return w.length > 0 && w.every((s) => s.d); };
   const fold = !editMode && S.settings.doneLast !== false;
@@ -2152,6 +2181,7 @@ $('main').addEventListener('click', (e) => {
     case 'up': case 'down': { const j = act === 'up' ? i - 1 : i + 1; [day.ex[i], day.ex[j]] = [day.ex[j], day.ex[i]]; save(); render(); break; }
     case 'exedit': openEx(day, i); break;
     case 'exnew': openEx(day, -1); break;
+    case 'sugs': openSugs(day); break;
     case 'logadd': openLogAdd(b.dataset.id); break;
     case 'logdet': { const id = b.dataset.id; openDet.has(id) ? openDet.delete(id) : openDet.add(id); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); } break;
     case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); if (Gym.cloud) pushSess(ss); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;

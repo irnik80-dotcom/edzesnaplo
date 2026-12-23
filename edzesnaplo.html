@@ -1144,11 +1144,22 @@ const gemKey = () => { try { return localStorage.getItem('gym.gemkey') || ''; } 
 document.addEventListener('change', (e) => { if (e.target && e.target.id === 'gkey') { try { localStorage.setItem('gym.gemkey', e.target.value.trim()); localStorage.removeItem('gym.gemmodel'); } catch (x) {} toast('Kulcs elmentve (csak ezen a készüléken)'); } });
 const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
 let chatHist = [], chatBusy = false;
+async function gfetch(url, opt, ms) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms || 25000);
+  try { return await fetch(url, Object.assign({}, opt, { signal: ac.signal })); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? 'időtúllépés (' + Math.round((ms || 25000) / 1000) + ' mp) – nincs válasz a Google-től' : 'hálózati hiba: ' + (e.message || e)); }
+  finally { clearTimeout(t); }
+}
+async function gerr(r, step) {
+  let m = ''; try { const j = await r.json(); m = (j.error && j.error.message) || ''; } catch (e) {}
+  const hint = r.status === 400 || r.status === 403 ? ' – a kulcs nem érvényes vagy nincs jogosultsága' : r.status === 429 ? ' – elfogyott az ingyenes keret, próbáld később' : '';
+  return new Error(step + ': HTTP ' + r.status + hint + (m ? ' (' + m.slice(0, 160) + ')' : ''));
+}
 async function gemModel(key, force) {
   let m = ''; try { m = force ? '' : localStorage.getItem('gym.gemmodel') || ''; } catch (e) {}
   if (m) return m;
-  const r = await fetch(GEM + 'models?pageSize=200', { headers: { 'x-goog-api-key': key } });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const r = await gfetch(GEM + 'models?pageSize=200', { headers: { 'x-goog-api-key': key } }, 15000);
+  if (!r.ok) throw await gerr(r, 'modell-lista');
   const list = ((await r.json()).models || []).filter((x) => (x.supportedGenerationMethods || []).includes('generateContent') && /flash/.test(x.name) && !/image|tts|live|audio|robotics|computer|embed|preview|exp|latest|thinking/.test(x.name));
   const ver = (n) => (n.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
   list.sort((a, b) => (/lite/.test(a.name) - /lite/.test(b.name)) || ver(b.name) - ver(a.name));
@@ -1186,13 +1197,14 @@ function openCoach(day) {
     $('chatq').value = ''; chatHist.push({ role: 'user', text: q }); chatBusy = true; renderChat();
     chatHist.push({ role: 'model', text: '…' }); renderChat();
     try {
-      const key = gemKey(); const body = JSON.stringify({ systemInstruction: { parts: [{ text: COACH_SYS + '\n\nNAPLÓ:\n' + coachContext(day) }] }, contents: chatHist.slice(0, -1).map((m) => ({ role: m.role, parts: [{ text: m.text }] })), generationConfig: { temperature: 0.5, maxOutputTokens: 700 } });
-      let model = await gemModel(key), r = await fetch(GEM + 'models/' + model + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body });
-      if (r.status === 404) { model = await gemModel(key, true); r = await fetch(GEM + 'models/' + model + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body }); }
-      if (!r.ok) throw new Error(r.status === 400 || r.status === 403 ? 'A kulcs nem érvényes (vagy nincs jogosultsága).' : r.status === 429 ? 'Elfogyott az ingyenes keret, próbáld később.' : 'Hiba: HTTP ' + r.status);
+      const key = gemKey(); const body = JSON.stringify({ systemInstruction: { parts: [{ text: COACH_SYS + '\n\nNAPLÓ:\n' + coachContext(day) }] }, contents: chatHist.slice(0, -1).map((m) => ({ role: m.role, parts: [{ text: m.text }] })), generationConfig: { temperature: 0.5, maxOutputTokens: 2000 } });
+      const gen = (m) => gfetch(GEM + 'models/' + m + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body }, 40000);
+      let model = await gemModel(key), r = await gen(model);
+      if (r.status === 404) { model = await gemModel(key, true); r = await gen(model); }
+      if (!r.ok) throw await gerr(r, 'válasz (' + model + ')');
       const j = await r.json(), t = ((j.candidates || [])[0] || {}).content;
       chatHist[chatHist.length - 1].text = (t && t.parts ? t.parts.map((x) => x.text || '').join('') : '') || 'Nem jött válasz (a szűrő blokkolhatta). Fogalmazd át a kérdést.';
-    } catch (err) { chatHist.pop(); chatHist.pop(); $('chatq') && ($('chatq').value = q); toast(String(err.message || err).slice(0, 90)); }
+    } catch (err) { chatHist[chatHist.length - 1].text = '⚠ ' + String(err.message || err); $('chatq') && ($('chatq').value = q); }
     chatBusy = false; renderChat();
   };
   $('chatsend').onclick = send; $('chatq').onkeydown = (e) => { if (e.key === 'Enter') send(); };

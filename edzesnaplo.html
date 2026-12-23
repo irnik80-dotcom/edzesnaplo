@@ -148,6 +148,7 @@ main{padding:8px 14px calc(150px + env(safe-area-inset-bottom));max-width:640px;
 #rest .lbl small{display:block;font-size:12px;opacity:.65;font-weight:700;text-transform:uppercase;letter-spacing:.08em}
 #rest .lbl small.pace{text-transform:none;letter-spacing:0;opacity:.85;font-size:12.5px;margin-top:2px}
 #rest .lbl small.pace b{font-weight:800}
+#rest .lbl small.sug{margin-top:4px;font-weight:700;opacity:1}#rest .lbl small.sug:empty{display:none}
 #rest .t{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 #rest button{border:0;border-radius:14px;padding:10px 12px;background:rgba(255,255,255,.14);color:#fff;font-weight:800}
 #rest.end{background:var(--grad);animation:pulse 1s ease-in-out 3}
@@ -230,7 +231,7 @@ h1.pass.exp{color:var(--del)}
 
 <div id="rest" hidden>
   <div class="rr"><svg viewBox="0 0 56 56" width="56" height="56"><circle cx="28" cy="28" r="24" stroke="rgba(255,255,255,.18)" stroke-width="5" fill="none"/><circle id="rest-ring" cx="28" cy="28" r="24" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="150.8" stroke-dashoffset="0"/></svg></div>
-  <div class="lbl"><small id="rest-l">Pihenő</small><div class="t" id="rest-t">1:30</div><small id="rest-p" class="pace"></small></div>
+  <div class="lbl"><small id="rest-l">Pihenő</small><div class="t" id="rest-t">1:30</div><small id="rest-p" class="pace"></small><small id="rest-s" class="pace sug"></small></div>
   <button id="rest-plus">+15</button>
   <button id="rest-x">✕</button>
 </div>
@@ -1081,6 +1082,33 @@ function restKcal() {
   const vol = liveVol(d), v = liveKcal(d);
   return (vol ? ' · 🏋 ' + vol.toLocaleString('hu-HU') + ' kg' : '') + (v != null ? ' · 🔥 ~' + v + ' · nettó ~' + liveNet(d) + ' kcal' : '');
 }
+// ---------- szabály alapú javaslat két sorozat között ----------
+function sugStep(kg) { return kg < 20 ? 1 : kg < 60 ? 2.5 : 5; }
+function setSuggest(day, ex, s) {
+  try {
+    if (s.wu || !s.r) return '';
+    const [lo, hi] = range(ex.reps); if (!hi) return '';
+    const arr = curArr(day, ex).filter((x) => !x.wu);
+    const done = arr.filter((x) => x.d), left = arr.length - done.length;
+    const u = exU(ex);
+    if (ex.assist) return '';
+    if (isBW(ex)) {
+      if (left) return s.r >= hi ? 'Megvan a ' + s.r + ' ism. – a következő körben próbálj +1-et.' : '';
+      return done.every((x) => (x.r || 0) >= hi) ? 'Mind elérte a ' + hi + ' ismétlést – legközelebb +1 ism. vagy plusz súly.' : '';
+    }
+    if (!s.w) return '';
+    const stepKg = u === 'lb' ? 5 / LB : sugStep(s.w), nw = s.w + stepKg;
+    const wtxt = (kg) => toU(kg, u) + ' ' + u;
+    if (!left) {
+      if (done.length >= 2 && done.every((x) => (x.r || 0) >= hi)) return '🎯 Mind elérte a ' + hi + ' ismétlést – legközelebb próbáld: ' + wtxt(nw) + '.';
+      if (s.r < lo) return 'Az utolsó csak ' + s.r + ' ism. – legközelebb maradj ' + wtxt(s.w) + '-nál.';
+      return 'Legközelebb is ' + wtxt(s.w) + ', a cél: mind ' + hi + ' ism.';
+    }
+    if (s.r >= hi) return '💪 Könnyen ment (' + s.r + ' ism.) – ha bírod, a következő: ' + wtxt(nw) + '.';
+    if (s.r < lo) return 'Csak ' + s.r + ' ism. (cél: ' + lo + '–' + hi + ') – maradj ' + wtxt(s.w) + '-nál, hosszabb pihenővel.';
+    return 'Jó ' + s.r + ' ism. – tartsd a ' + wtxt(s.w) + '-t, a cél: ' + hi + ' ism.';
+  } catch (e) { return ''; }
+}
 function startRest(sec) {
   if (!sec) return;
   restLen = sec; restEnd = Date.now() + sec * 1000;
@@ -1101,7 +1129,7 @@ function tickRest() {
   $('rest-l').textContent = 'Pihenő' + restKcal(); $('rest-p').innerHTML = paceTxt(); $('rest-ring').style.strokeDashoffset = (150.8 * (1 - left / restLen)).toFixed(1);
 }
 $('rest-plus').onclick = () => { restEnd += 15000; restLen += 15; if ($('rest').classList.contains('end')) startRest(15); };
-$('rest-x').onclick = () => { clearInterval(restTick); restEnd = 0; $('rest').hidden = true; };
+$('rest-x').onclick = () => { clearInterval(restTick); restEnd = 0; $('rest').hidden = true; $('rest-s').textContent = ''; };
 
 // képernyő ébren tartása edzés közben
 let wake = null;
@@ -2088,6 +2116,7 @@ $('main').addEventListener('click', (e) => {
       save(); render();
       if (s.d) {
         const rr = ex.rest == null ? S.settings.rest : ex.rest; startRest(s.wu ? Math.min(rr, 60) : rr);
+        $('rest-s').textContent = setSuggest(day, ex, s);
         // az oldal ugorjon a lista tetejére, ahol az éppen futó gyakorlat van
         const top = document.querySelector('article.ex');
         if (top) requestAnimationFrame(() => top.scrollIntoView({ block: 'start', behavior: 'smooth' }));

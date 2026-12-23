@@ -244,6 +244,7 @@ h1.pass.exp{color:var(--del)}
 
 <dialog id="done"></dialog>
 <dialog id="sugdlg"></dialog>
+<dialog id="chatdlg"></dialog>
 <dialog id="editdlg"></dialog>
 <dialog id="swapdlg"></dialog>
 
@@ -1138,6 +1139,66 @@ function openSugs(day) {
     `<button class="btn p big" onclick="this.closest('dialog').close()">Bezár</button>`;
   $('sugdlg').showModal();
 }
+// ---------- edző-csevegő (Gemini, saját ingyenes kulccsal; a kulcs csak a készüléken marad) ----------
+const gemKey = () => { try { return localStorage.getItem('gym.gemkey') || ''; } catch (e) { return ''; } };
+document.addEventListener('change', (e) => { if (e.target && e.target.id === 'gkey') { try { localStorage.setItem('gym.gemkey', e.target.value.trim()); localStorage.removeItem('gym.gemmodel'); } catch (x) {} toast('Kulcs elmentve (csak ezen a készüléken)'); } });
+const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
+let chatHist = [], chatBusy = false;
+async function gemModel(key, force) {
+  let m = ''; try { m = force ? '' : localStorage.getItem('gym.gemmodel') || ''; } catch (e) {}
+  if (m) return m;
+  const r = await fetch(GEM + 'models?pageSize=200', { headers: { 'x-goog-api-key': key } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const list = ((await r.json()).models || []).filter((x) => (x.supportedGenerationMethods || []).includes('generateContent') && /flash/.test(x.name) && !/image|tts|live|audio|robotics|computer|embed|preview|exp|latest|thinking/.test(x.name));
+  const ver = (n) => (n.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
+  list.sort((a, b) => (/lite/.test(a.name) - /lite/.test(b.name)) || ver(b.name) - ver(a.name));
+  if (!list.length) throw new Error('Nincs elérhető Flash modell a kulcshoz.');
+  m = list[0].name.replace(/^models\//, ''); try { localStorage.setItem('gym.gemmodel', m); } catch (e) {}
+  return m;
+}
+function coachContext(day) {
+  const u = unit(), L = [];
+  if (S.settings.bw) L.push('Testsúly: ' + toU(S.settings.bw, u) + ' ' + u);
+  L.push('Mai edzésnap: ' + day.name + (day.sub ? ' (' + day.sub + ')' : ''));
+  for (const ex of dayEx(day)) {
+    if (isSkip(day, ex)) continue;
+    const eu = exU(ex), fm = (z) => (isBW(ex) ? '' : toU(z.w, eu) + ' ' + eu + ' × ') + (z.r || '?') + (z.wu ? ' (bemelegítő)' : '');
+    const today = setRows(day, ex).filter((z) => z.d).map(fm);
+    const lo = lastOf(ex.alt || ex.id) || lastOf(ex.id);
+    L.push('- ' + ex.name + ' (terv: ' + ex.sets + '×' + ex.reps + ')' + (lo ? '; legutóbb ' + fmtDate(lo.s.date) + ': ' + lo.it.sets.map(fm).join(', ') : '') + (today.length ? '; MA: ' + today.join(', ') : ''));
+  }
+  return L.join('\n');
+}
+const COACH_SYS = 'Te egy edzés-asszisztens vagy egy edzésnapló appban. KIZÁRÓLAG ezekről beszélsz: erősítő edzés, gyakorlatok és technika, sorozatok, súlyok, progresszió, pihenőidő, regeneráció, alvás, edzéshez kapcsolódó étkezés és sérülésmegelőzés. Minden más témára (politika, programozás, hírek, stb.) udvariasan ennyit válaszolj: „Ebben nem tudok segíteni, edzésről szívesen beszélgetek.” Magyarul válaszolj, tömören, legfeljebb 5-6 mondatban, a gyakorlatokat a naplóból ismert néven nevezd meg. Nem vagy orvos: fájdalom, sérülés vagy egészségi panasz esetén javasold, hogy keressen fel szakembert, és ne adj diagnózist. Az alábbi napló a felhasználó valódi adata; ha valami hiányzik belőle, kérdezz vissza ahelyett, hogy kitalálnád.';
+function renderChat() {
+  const box = $('chatlog'); if (!box) return;
+  box.innerHTML = chatHist.length ? chatHist.map((m) => `<div style="margin:8px 0;${m.role === 'user' ? 'text-align:right' : ''}"><span style="display:inline-block;max-width:88%;text-align:left;padding:8px 12px;border-radius:14px;background:${m.role === 'user' ? 'var(--grad,#4a5d8f)' : 'rgba(128,128,128,.18)'};${m.role === 'user' ? 'color:#fff' : ''};white-space:pre-wrap;font-size:14px">${esc(m.text)}</span></div>`).join('') : '<div class="meta">Kérdezz az edzésedről, pl. „Emeljek ma a ferde padon?” vagy „Mit csináljak, ha fáradt vagyok?”. A mai edzésed és az előző alkalmak automatikusan hozzáadódnak.</div>';
+  box.scrollTop = box.scrollHeight;
+}
+function openCoach(day) {
+  $('chatdlg').innerHTML = `<h2>💬 Edző</h2><div class="meta">Csak edzés témában · Gemini (ingyenes)</div>
+    ${gemKey() ? '' : '<div class="err" style="margin:10px 0">Előbb add meg a Gemini API-kulcsot: Beállítások → Edző-csevegő.</div>'}
+    <div id="chatlog" style="max-height:48vh;overflow:auto;margin:10px 0"></div>
+    <div class="row"><input type="text" id="chatq" placeholder="Kérdésed…" style="flex:1" ${gemKey() ? '' : 'disabled'}><button class="btn p" id="chatsend" ${gemKey() ? '' : 'disabled'}>Küld</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn s" id="chatclr">Új beszélgetés</button><span class="grow"></span><button class="btn s" onclick="this.closest('dialog').close()">Bezár</button></div>`;
+  const send = async () => {
+    const q = $('chatq').value.trim(); if (!q || chatBusy) return;
+    $('chatq').value = ''; chatHist.push({ role: 'user', text: q }); chatBusy = true; renderChat();
+    chatHist.push({ role: 'model', text: '…' }); renderChat();
+    try {
+      const key = gemKey(); const body = JSON.stringify({ systemInstruction: { parts: [{ text: COACH_SYS + '\n\nNAPLÓ:\n' + coachContext(day) }] }, contents: chatHist.slice(0, -1).map((m) => ({ role: m.role, parts: [{ text: m.text }] })), generationConfig: { temperature: 0.5, maxOutputTokens: 700 } });
+      let model = await gemModel(key), r = await fetch(GEM + 'models/' + model + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body });
+      if (r.status === 404) { model = await gemModel(key, true); r = await fetch(GEM + 'models/' + model + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body }); }
+      if (!r.ok) throw new Error(r.status === 400 || r.status === 403 ? 'A kulcs nem érvényes (vagy nincs jogosultsága).' : r.status === 429 ? 'Elfogyott az ingyenes keret, próbáld később.' : 'Hiba: HTTP ' + r.status);
+      const j = await r.json(), t = ((j.candidates || [])[0] || {}).content;
+      chatHist[chatHist.length - 1].text = (t && t.parts ? t.parts.map((x) => x.text || '').join('') : '') || 'Nem jött válasz (a szűrő blokkolhatta). Fogalmazd át a kérdést.';
+    } catch (err) { chatHist.pop(); chatHist.pop(); $('chatq') && ($('chatq').value = q); toast(String(err.message || err).slice(0, 90)); }
+    chatBusy = false; renderChat();
+  };
+  $('chatsend').onclick = send; $('chatq').onkeydown = (e) => { if (e.key === 'Enter') send(); };
+  $('chatclr').onclick = () => { chatHist = []; renderChat(); };
+  renderChat(); $('chatdlg').showModal();
+}
 function startRest(sec) {
   if (!sec) return;
   restLen = sec; restEnd = Date.now() + sec * 1000;
@@ -1552,7 +1613,7 @@ function renderDay(day) {
     <div><h2>${esc(day.name)}</h2><div class="hs">${esc(day.sub || '')}</div></div></div>
     <div class="stats"><div><b>${day.ex.filter((x) => !isSkip(day, x)).length}</b>gyakorlat</div><div><b>${pr.done}/${pr.all}</b>sorozat</div><div><b id="elapsed">${started(c) ? elapsed(c.t0, c.pz) : '–'}</b>${started(c) ? (isPaused(c) ? '⏸ szünet' : 'eltelt') : 'még nem kezdted'}</div>${started(c) ? `<div><b><span id="livekcal">${liveKcal(day) != null ? '~' + liveKcal(day) : '?'}</span><small style="font-size:14px;opacity:.75"> / <span id="livenet">${liveNet(day) != null ? liveNet(day) : '?'}</span></small></b>kcal 🔥 / nettó</div>` : ''}</div>
     ${!started(c) && !editMode && day.ex.length ? '<button class="hbtn" data-act="start">Edzés indítása</button>' : ''}${started(c) && !editMode ? `<button class="hbtn" data-act="pause">${isPaused(c) ? '▶ Folytatás' : '⏸ Szünet'}</button>` : ''}</section>`;
-  h += `<button class="edit" data-act="edit">${editMode ? '✓ Kész' : '✎ Szerkesztés'}</button><button class="edit" data-act="exnew" style="margin-right:6px">+ Gyakorlat</button><button class="edit" data-act="sugs" style="margin-right:6px">💡 Javaslatok</button><h2 style="margin-bottom:12px">Gyakorlatok</h2>`;
+  h += `<button class="edit" data-act="edit">${editMode ? '✓ Kész' : '✎ Szerkesztés'}</button><button class="edit" data-act="exnew" style="margin-right:6px">+ Gyakorlat</button><button class="edit" data-act="sugs" style="margin-right:6px">💡 Javaslatok</button><button class="edit" data-act="coach" style="margin-right:6px">💬 Edző</button><h2 style="margin-bottom:12px">Gyakorlatok</h2>`;
   if (!day.ex.length) h += `<div class="empty">Még nincs gyakorlat ezen a napon.<br>Nyomd meg a ✎ Szerkesztés gombot.</div>`;
   const isDone = (ex) => { const w = setRows(day, ex).filter((s) => !s.wu); return w.length > 0 && w.every((s) => s.d); };
   const fold = !editMode && S.settings.doneLast !== false;
@@ -2086,6 +2147,7 @@ function renderSettings() {
     <label class="ck" style="color:var(--ink)"><input type="checkbox" id="autoorder" ${S.settings.autoOrder !== false ? 'checked' : ''}> Gyakorlatok sorrendje igazodjon ahhoz, ahogy ténylegesen edzek</label>
     <label>Heti cél (edzés / hét)<input type="number" id="goal" min="1" max="7" inputmode="numeric" value="${S.settings.goal || 3}"></label>
     <label>Alap pihenőidő (mp), ha a gyakorlatnál nincs megadva<input type="number" id="defrest" min="0" step="5" value="${S.settings.rest}"></label></div>`;
+  h += `<div class="card f"><b>💬 Edző-csevegő (ingyenes, Google Gemini)</b><p class="meta">Saját ingyenes API-kulcs kell az aistudio.google.com oldalról. A kulcs csak ezen a készüléken marad (nem kerül a felhőbe), az üzenetek a Google-hez mennek. Az ingyenes szinten a Google használhatja őket a termékei fejlesztésére.</p><label>Gemini API-kulcs<input type="password" id="gkey" autocomplete="off" placeholder="AIza…" value="${esc(gemKey())}"></label></div>`;
   h += `<div class="card" id="acct" ${window.GYM_AUTH ? '' : 'hidden'}><b>Fiók</b>
     <p class="meta">${Gym.who ? '✅ Belépve: <b>' + esc(Gym.who) + '</b>. Az adataid a felhőbe mentődnek.' : Gym.pending ? '⏳ Fiók ellenőrzése…' : 'Belépés után az adataid a felhőbe mentődnek, és bármelyik telefonról elérhetők.'}</p>
     ${Gym.msg ? `<p class="err">${esc(Gym.msg)}</p>` : ''}
@@ -2182,6 +2244,7 @@ $('main').addEventListener('click', (e) => {
     case 'exedit': openEx(day, i); break;
     case 'exnew': openEx(day, -1); break;
     case 'sugs': openSugs(day); break;
+    case 'coach': openCoach(day); break;
     case 'logadd': openLogAdd(b.dataset.id); break;
     case 'logdet': { const id = b.dataset.id; openDet.has(id) ? openDet.delete(id) : openDet.add(id); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); } break;
     case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); if (Gym.cloud) pushSess(ss); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;

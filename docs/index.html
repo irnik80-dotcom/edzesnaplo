@@ -292,7 +292,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-23 21:35 UTC';
+const APPVER = '2026-12-23 21:38 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -713,7 +713,7 @@ let S = load();
 for (const s of S.sessions || []) fixPlusLeak(s);
 try { fixCurLeak(); } catch (e) { console.warn(e); }
 upgradePlan(S.plan);
-if (S.settings.pass === undefined) S.settings.pass = '2026-11-18';
+if (S.settings.pass === undefined) S.settings.pass = '2026-11-18'; if (S.settings.passPrice === undefined) S.settings.passPrice = 11000;
 if (S.settings.bw && !S.settings.bwLog) S.settings.bwLog = [{ t: S.settings.bwAt || Date.now(), kg: S.settings.bw }];
 let editMode = false;
 let chartEx = '';
@@ -801,7 +801,7 @@ Gym.attach = async (api, uid) => {
     } else {
       S.plan = upgradePlan(d.plan);
       S.settings = Object.assign({ unit: 'kg', rest: 90 }, d.settings || {});
-      if (S.settings.pass === undefined) S.settings.pass = '2026-11-18';
+      if (S.settings.pass === undefined) S.settings.pass = '2026-11-18'; if (S.settings.passPrice === undefined) S.settings.passPrice = 11000;
       S.cur = d.cur || {};
       // a telefonon folyamatban lévő edzés nem veszhet el, ha a felhős másolat régebbi
       for (const [id, c] of Object.entries(loc)) {
@@ -1619,13 +1619,23 @@ $('vidx').onclick = () => $('viddlg').close();
 $('viddlg').addEventListener('close', () => { $('vidframe').src = 'about:blank'; });
 
 // ---------- megjelenítés ----------
+// hányszor voltunk a mostani bérlettel (a kezdő naptól a lejárat napjáig, napokra számolva)
+function passVisits() {
+  const f = S.settings.passFrom; if (!f || !S.settings.pass) return null;
+  const [y, m, d] = f.split('-').map(Number), [y2, m2, d2] = S.settings.pass.split('-').map(Number);
+  const a = new Date(y, m - 1, d).getTime(), z = new Date(y2, m2 - 1, d2 + 1).getTime();
+  const days = new Set(S.sessions.filter((x) => !x.demo && x.date >= a && x.date < z).map((x) => new Date(x.date).toDateString()));
+  const price = +S.settings.passPrice || 0;
+  return { n: days.size, from: f, perVisit: price && days.size ? Math.round(price / days.size) : 0 };
+}
 // bérlet: hány nap van még hátra (a lejárat napja még érvényes)
 function passInfo() {
   const v = S.settings.pass; if (!v) return null;
   const [y, m, d] = v.split('-').map(Number); const end = new Date(y, m - 1, d);
   const t = new Date(); t.setHours(0, 0, 0, 0);
   const n = Math.round((end - t) / 86400000);
-  const txt = n > 1 ? `Bérlet: még ${n} nap` : n === 1 ? 'Bérlet: holnap lejár' : n === 0 ? 'Bérlet: ma lejár!' : `Bérlet lejárt (${-n} napja)`;
+  const pv = passVisits();
+  const txt = (n > 1 ? `Bérlet: még ${n} nap` : n === 1 ? 'Bérlet: holnap lejár' : n === 0 ? 'Bérlet: ma lejár!' : `Bérlet lejárt (${-n} napja)`) + (pv ? ` · ${pv.n} alkalom` : '');
   return { n, txt, cls: n < 0 ? 'exp' : n <= 3 ? 'warn' : '' , end };
 }
 const firstName = () => (Gym.who || (Gym.pending && Gym.lastWho()) || '').split(/[\s@]/)[0];
@@ -2192,6 +2202,9 @@ function renderSettings() {
     <div class="row"><span class="grow">Alap mértékegység<br><span class="meta">gyakorlatonként a kártyán átállítható</span></span><div class="seg"><button data-act="unit" data-u="kg" class="${unit() === 'kg' ? 'on' : ''}">kg</button><button data-act="unit" data-u="lb" class="${unit() === 'lb' ? 'on' : ''}">font</button></div></div>
     <label>Testsúly (${unit()})${S.settings.bwAt ? ', megadva: ' + new Date(S.settings.bwAt).toLocaleDateString('hu-HU') : ''}<input type="number" id="bw" step="any" min="0" inputmode="decimal" value="${S.settings.bw == null ? '' : toU(S.settings.bw)}"></label>
     <label>Bérlet érvényes eddig (a lejárat napja még jó)<input type="date" id="pass" value="${esc(S.settings.pass || '')}"></label>
+    <label>Bérlet kezdete (innen számoljuk az alkalmakat)<input type="date" id="passfrom" value="${esc(S.settings.passFrom || '')}"></label>
+    <label>Bérlet ára (Ft, nem kötelező)<input type="number" id="passprice" min="0" step="100" inputmode="numeric" value="${S.settings.passPrice || ''}"></label>
+    ${(() => { const pv = passVisits(); return pv ? `<p class="meta">🎟 Ezzel a bérlettel eddig <b>${pv.n} alkalom</b> (${esc(pv.from.replace(/-/g, '.'))}. óta)${pv.perVisit ? ' · kb. <b>' + pv.perVisit.toLocaleString('hu-HU') + ' Ft</b> / alkalom' : ''}. Csak ennek a fióknak az edzéseit számolja.</p>` : '<p class="meta">Add meg a bérlet kezdetét, és megmutatom, hányszor voltál vele.</p>'; })()}
     <div class="row"><button class="btn s" data-act="passadd" data-m="1">+1 hónap</button><button class="btn s" data-act="passadd" data-m="3">+3 hónap</button>${S.settings.pass ? '<span class="grow"></span><button class="btn s w" data-act="passdel">Nincs bérlet</button>' : ''}</div>
     <label class="ck" style="color:var(--ink)"><input type="checkbox" id="donelast" ${S.settings.doneLast !== false ? 'checked' : ''}> Kész gyakorlatok a lista végére, halványan és összecsukva</label>
     <label class="ck" style="color:var(--ink)"><input type="checkbox" id="soundon" ${S.settings.sound !== false ? 'checked' : ''}> Hangjelzés a pihenő végén (a háttérzenét nem állítja meg)</label>
@@ -2355,6 +2368,7 @@ $('main').addEventListener('click', (e) => {
     case 'passadd': {
       // hosszabbítás a mostani lejárattól (ha már lejárt, mától)
       const pi = passInfo(), base = pi && pi.n >= 0 ? pi.end : new Date(); const d = new Date(base); d.setMonth(d.getMonth() + +b.dataset.m);
+      if (!pi || pi.n < 0) { const t0 = new Date(); S.settings.passFrom = t0.getFullYear() + '-' + String(t0.getMonth() + 1).padStart(2, '0') + '-' + String(t0.getDate()).padStart(2, '0'); } // új bérlet: a számolás mától indul
       S.settings.pass = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
       save(); render(); toast('Bérlet érvényes: ' + S.settings.pass.replace(/-/g, '.') + '.'); break;
     }
@@ -2368,6 +2382,8 @@ $('main').addEventListener('change', (e) => {
   if (t.classList.contains('nt')) { const card = t.closest('[data-ex]'), day = S.plan.days.find((d) => d.id === S.tab); if (card && day) { const c = S.cur[day.id] || (S.cur[day.id] = { sets: {} }); c.notes = c.notes || {}; c.notes[card.dataset.ex] = t.value.trim(); save(); } return; }
   if (t.id === 'chartsel') { chartEx = t.value; render(); return; }
   if (t.id === 'pass') { S.settings.pass = t.value || ''; save(); render(); return; }
+  if (t.id === 'passfrom') { S.settings.passFrom = t.value || ''; save(); render(); return; }
+  if (t.id === 'passprice') { S.settings.passPrice = Math.max(0, +t.value || 0); save(); render(); return; }
   if (t.id === 'donelast') { S.settings.doneLast = t.checked; save(); return; }
   if (t.id === 'soundon') { S.settings.sound = t.checked; save(); return; }
   if (t.id === 'ytext') { S.settings.ytExt = t.checked; save(); return; }

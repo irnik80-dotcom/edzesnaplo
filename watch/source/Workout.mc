@@ -158,7 +158,7 @@ class Workout {
         buzz(1);
     }
 
-    function onMotion(data) {
+    function onMotion(data as Sensor.SensorData) as Void {
         var a = data.accelerometerData;
         if (state != ST_COUNT || counter == null || a == null) { return; }
         if (a.x == null || a.y == null || a.z == null) { return; }
@@ -328,7 +328,7 @@ class Workout {
     }
 
     function resume() {
-        var live = Application.Storage.getValue("live");
+        var live = Application.Storage.getValue("live") as Array?;
         if (live == null || state != ST_HOME) { return; }
         for (var i = 0; i < days.size(); i++) {
             if (days[i][0].equals(live[0])) { day = days[i]; }
@@ -338,7 +338,7 @@ class Workout {
             return;
         }
         started = live[1];
-        _rows = live[2];
+        _rows = live[2] as Array;
         ex = day[3][0];
         for (var i = 0; i < _rows.size(); i++) {
             var f = Util.split(_rows[i], "~");

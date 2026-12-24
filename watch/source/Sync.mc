@@ -1,6 +1,7 @@
 import Toybox.Application;
 import Toybox.Communications;
 import Toybox.Lang;
+import Toybox.PersistedContent;
 import Toybox.WatchUi;
 
 // Kapcsolat az edzésnaplóval a telefonon keresztül (Firestore REST).
@@ -114,7 +115,7 @@ class Sync {
         }, method(:onSent));
     }
 
-    function onSent(code, data) {
+    function onSent(code as Number, data as Dictionary or String or ByteArray or PersistedContent.Iterator or Null) as Void {
         busy = false;
         // 409: egy korábbi próbálkozás már célba ért
         if (code == 200 || code == 409) {

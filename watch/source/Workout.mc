@@ -6,6 +6,7 @@ import Toybox.Lang;
 import Toybox.Sensor;
 import Toybox.System;
 import Toybox.Time;
+import Toybox.UserProfile;
 
 enum { ST_PAIR, ST_HOME, ST_READY, ST_COUNT, ST_CONFIRM, ST_REST, ST_ALLDONE, ST_SAVED }
 
@@ -48,12 +49,17 @@ class Workout {
     var saved = 0;          // utoljára befejezett edzés sorozatai
     var counter = null;
 
+    var _zones = null;      // pulzuszónák a Garmin-profilból
+    var _restLen = 0;       // a futó pihenő tervezett hossza (mp)
+    var _restPeak = 0;      // a pihenő alatt mért legmagasabb pulzus, 0 = nincs korai jelzés
+
     var _rows = [];
     var _setStart = 0;
     var _session = null;
     var _named = {};
 
     function initialize() {
+        try { _zones = UserProfile.getHeartRateZones(UserProfile.HR_ZONE_SPORT_GENERIC); } catch (e) { }
         loadPlan();
         if (Application.Storage.getValue("key") != null) { state = ST_HOME; }
         resume();
@@ -208,6 +214,9 @@ class Workout {
             ex.w = weight;      // a következő sorozat ezzel a súllyal indul
         }
         restEnd = System.getTimer() + ex.rest * 1000;
+        _restLen = ex.rest;
+        var hr = heart();
+        _restPeak = hr == null ? 0 : hr;
         persist();
         buzz(1);
         var next = ex.finished() ? nextExercise() : ex;
@@ -261,15 +270,34 @@ class Workout {
 
     function addRest() {
         restEnd += 15000;
+        _restPeak = 0;      // aki több pihenőt kér, annak ne szóljon előbb
     }
 
     // Másodpercenként hívja a nézet
     function tick() {
-        if (state == ST_REST && restLeft() == 0) {
+        if (state == ST_REST && (restLeft() == 0 || recovered())) {
             state = ST_READY;
             buzz(3);
             try { Attention.backlight(true); } catch (e) { }
         }
+    }
+
+    // 0 = az 1. zóna alatt vagy ismeretlen, különben 1-5
+    function zone(hr) {
+        if (_zones == null || _zones.size() < 6 || hr == null || hr < _zones[0]) { return 0; }
+        for (var i = 1; i < 5; i++) {
+            if (hr <= _zones[i]) { return i; }
+        }
+        return 5;
+    }
+
+    // Korai jelzés: a pulzus az 1. zóna fölött volt, már visszaesett oda, és letelt a pihenő fele
+    function recovered() {
+        if (_restPeak == 0 || _zones == null || _zones.size() < 6) { return false; }
+        var hr = heart();
+        if (hr == null) { return false; }
+        if (hr > _restPeak) { _restPeak = hr; }
+        return _restPeak >= _zones[1] + 5 && hr <= _zones[1] && restLeft() * 2 <= _restLen;
     }
 
     // ---- vége ----

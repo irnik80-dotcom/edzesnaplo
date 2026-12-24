@@ -104,7 +104,10 @@ class MainView extends WatchUi.View {
 
     function heartLine(y, extra) {
         var hr = _w.heart();
-        text(y, Graphics.FONT_XTINY, GRAY, (hr == null ? "--" : hr.toString()) + " bpm" + extra);
+        var z = _w.zone(hr);
+        var colors = [GRAY, GRAY, ACCENT, GO, Graphics.COLOR_ORANGE, Graphics.COLOR_RED];
+        var label = z == 0 ? "" : "  Z" + z;
+        text(y, Graphics.FONT_XTINY, colors[z], (hr == null ? "--" : hr.toString()) + " bpm" + label + extra);
     }
 
     function load(e, w) {

@@ -149,7 +149,7 @@ class MainView extends WatchUi.View {
 
     function drawHome() {
         var i = _w.suggested();
-        text(0.14, Graphics.FONT_XTINY, ACCENT, "Edzésnapló");
+        drawReadiness();
         if (i < 0) {
             block(0.45, 0.8, 0.4, Graphics.FONT_TINY, Graphics.COLOR_WHITE, "Még nincs letöltött terv");
             button(0.27, 0.68, 0.46, 0.14, GO, "Frissítés", :refresh);
@@ -163,6 +163,20 @@ class MainView extends WatchUi.View {
         var wait = _sync.pending().size();
         var msg = wait > 0 ? wait.toString() + " edzés feltöltésre vár" : _sync.message;
         text(0.94, Graphics.FONT_XTINY, GRAY, msg);
+    }
+
+    // Edzés előtti állapot a cím helyén; ha nincs adat, marad az app neve
+    function drawReadiness() {
+        var bb = _w.bodyBattery();
+        var st = _w.stress();
+        if (bb == null && st == null) {
+            text(0.14, Graphics.FONT_XTINY, ACCENT, "Edzésnapló");
+            return;
+        }
+        var color = bb == null ? ACCENT : (bb >= 50 ? GO : (bb >= 25 ? Graphics.COLOR_ORANGE : Graphics.COLOR_RED));
+        var parts = bb == null ? "" : "Energia " + bb;
+        if (st != null) { parts += (bb == null ? "" : "  ") + "Stressz " + st; }
+        text(0.14, Graphics.FONT_XTINY, color, parts);
     }
 
     function drawReady() {

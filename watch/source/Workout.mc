@@ -4,6 +4,7 @@ import Toybox.Application;
 import Toybox.Attention;
 import Toybox.Lang;
 import Toybox.Sensor;
+import Toybox.SensorHistory;
 import Toybox.System;
 import Toybox.Time;
 import Toybox.UserProfile;
@@ -411,6 +412,25 @@ class Workout {
     function heart() {
         var info = Activity.getActivityInfo();
         return info == null ? null : info.currentHeartRate;
+    }
+
+    // A legfrissebb Body Battery és stressz érték (0-100), vagy null, ha az óra nem adja
+    function bodyBattery() {
+        try { return latest(SensorHistory.getBodyBatteryHistory({ :period => 5 })); } catch (e) { return null; }
+    }
+
+    function stress() {
+        try { return latest(SensorHistory.getStressHistory({ :period => 5 })); } catch (e) { return null; }
+    }
+
+    function latest(history as SensorHistory.SensorHistoryIterator) as Number? {
+        var s = history.next();
+        while (s != null) {
+            var value = s.data;
+            if (value != null) { return value.toNumber(); }
+            s = history.next();
+        }
+        return null;
     }
 
     function shutdown() {

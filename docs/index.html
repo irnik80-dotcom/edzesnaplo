@@ -292,7 +292,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-24 16:44 UTC';
+const APPVER = '2026-12-24 18:33 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -1442,14 +1442,21 @@ function finishDay(day, w) {
 // A kulcsot az óra egy 8 jegyű, pár percig élő kóddal veszi át (gymPair/{kód}).
 const wtxt = (t) => String(t == null ? '' : t).replace(/–/g, '-').replace(/[~^\s]+/g, ' ').trim(); // elválasztók: ~ mező, ^ sor
 const TIMED_RE = /\d\s*(mp|sec|s)\b/i;
+const watchFlags = (ex) => (isBW(ex) ? 'b' : '') + (ex.side ? 's' : '') + (ex.pair ? 'm' : '') + (ex.assist ? 'a' : '') + (ex.plus ? 'p' : '') + (TIMED_RE.test(ex.reps || '') ? 't' : '');
+// [munkasúly, bemelegítő súly]
+const watchLoad = (ex, u) => [isBW(ex) || ex.w == null ? '' : toU(ex.w, u), isBW(ex) || wuW(ex) == null ? '' : toU(wuW(ex), u)];
 function watchPlan() {
   const sd = suggestDay(), out = [];
   for (const d of S.plan.days) {
     out.push(['D', d.id, wtxt(d.name), d.id === sd ? 1 : 0].join('~'));
     for (const ex of dayEx(d)) {
-      const u = exU(ex), [mn, mx] = range(ex.reps), bw = isBW(ex);
-      const fl = (bw ? 'b' : '') + (ex.side ? 's' : '') + (ex.pair ? 'm' : '') + (ex.assist ? 'a' : '') + (ex.plus ? 'p' : '') + (TIMED_RE.test(ex.reps || '') ? 't' : '');
-      out.push(['E', ex.id, wtxt(ex.name), ex.sets || 1, ex.wu || 0, bw || ex.w == null ? '' : toU(ex.w, u), bw || wuW(ex) == null ? '' : toU(wuW(ex), u), u, ex.rest == null ? S.settings.rest : ex.rest, mn, mx, fl].join('~'));
+      const u = exU(ex), [mn, mx] = range(ex.reps);
+      out.push(['E', ex.id, wtxt(ex.name), ex.sets || 1, ex.wu || 0, ...watchLoad(ex, u), u, ex.rest == null ? S.settings.rest : ex.rest, mn, mx, watchFlags(ex)].join('~'));
+      // cserelehetőségek az órára: legfeljebb 3, hogy a letöltés kicsi maradjon
+      if (!ex.alt) for (const a of altsFor(ex, busyAlts(d, ex)).slice(0, 3)) {
+        const au = exU(a), [an, ax] = range(a.reps);
+        out.push(['A', a.id, wtxt(a.name), ...watchLoad(a, au), au, an, ax, watchFlags(a)].join('~'));
+      }
     }
   }
   return out.join('^');
@@ -1495,7 +1502,8 @@ function watchImport(sid, text) {
     let e = dayEx(day).find((x) => x.id === ex) || extra.find((x) => x.id === ex);
     if (!e) { // időközben törölt vagy áthelyezett gyakorlat: a naplóba bekerül, a tervet nem módosítja
       const o = all.find((x) => x.id === ex);
-      e = Object.assign({}, o || { id: ex, name: name || 'Gyakorlat', w: num(w), unit: u, reps: '' }, { alt: (o && o.alt) || 1 }); extra.push(e);
+      const sw = !o && ex.startsWith('alt:') && day.ex.flatMap((x) => altsFor(x)).find((x) => x.id === ex); // az órán cserélt gyakorlat
+      e = sw || Object.assign({}, o || { id: ex, name: name || 'Gyakorlat', w: num(w), unit: u, reps: '' }, { alt: (o && o.alt) || 1 }); extra.push(e);
     }
     if (!sets[ex]) { sets[ex] = []; order.push(ex); }
     const z = { d: 1, w: isBW(e) ? workW(e) : fromU(w, u), r: num(r), t: num(t) * 1000 };

@@ -150,11 +150,14 @@ class MainView extends WatchUi.View {
     function drawHome() {
         var i = _w.suggested();
         drawReadiness();
+        _hits.add([px(0.15), 0, px(0.7), px(0.21), :status, null]);
         if (i < 0) {
             block(0.45, 0.8, 0.4, Graphics.FONT_TINY, Graphics.COLOR_WHITE, "Még nincs letöltött terv");
             button(0.27, 0.68, 0.46, 0.14, GO, "Frissítés", :refresh);
         } else {
-            text(0.27, Graphics.FONT_XTINY, GRAY, "Következő");
+            var wait = _w.recoveryHours();
+            var rest = wait != null && wait > 0;
+            text(0.27, Graphics.FONT_XTINY, rest ? Graphics.COLOR_ORANGE : GRAY, rest ? "Még " + wait + " óra pihenő" : "Következő");
             block(0.41, 0.84, 0.2, Graphics.FONT_MEDIUM, Graphics.COLOR_WHITE, _w.days[i][1]);
             text(0.53, Graphics.FONT_XTINY, GRAY, _w.days[i][3].size().toString() + " gyakorlat");
             button(0.27, 0.60, 0.46, 0.14, GO, "Indítás", :begin);
@@ -228,7 +231,7 @@ class MainView extends WatchUi.View {
     function drawRest() {
         text(0.12, Graphics.FONT_XTINY, ACCENT, "Pihenő   " + Util.clock(_w.elapsed()));
         text(0.29, Graphics.FONT_NUMBER_MEDIUM, Graphics.COLOR_WHITE, Util.clock(_w.restLeft()));
-        heartLine(0.43, "");
+        heartLine(0.43, _w.hrv == null ? "" : "   HRV " + _w.hrv);
         var e = _w.ex;
         block(0.555, 0.86, 0.17, Graphics.FONT_XTINY, Graphics.COLOR_WHITE, e.name);
         text(0.67, Graphics.FONT_XTINY, GRAY, load(e, _w.weight) + "  " + target(e));
@@ -247,7 +250,9 @@ class MainView extends WatchUi.View {
         text(0.17, Graphics.FONT_MEDIUM, Graphics.COLOR_WHITE, "Szép munka!");
         text(0.32, Graphics.FONT_XTINY, Graphics.COLOR_WHITE, _w.saved.toString() + " sorozat, " + _w.sumMinutes + " perc");
         text(0.43, Graphics.FONT_XTINY, GRAY, _w.sumKg > 0 ? _w.sumKg + " kg összesen" : "");
-        text(0.53, Graphics.FONT_XTINY, GRAY, _w.sumHr.equals("") ? "" : "átlagpulzus " + _w.sumHr);
+        var line = _w.sumHr.equals("") ? "" : "pulzus " + _w.sumHr;
+        if (!_w.sumEffect.equals("")) { line += "   hatás " + _w.sumEffect; }
+        text(0.53, Graphics.FONT_XTINY, GRAY, line);
         block(0.64, 0.84, 0.14, Graphics.FONT_XTINY, ACCENT, _sync.message);
         button(0.30, 0.75, 0.40, 0.14, GO, "Rendben", :home);
     }

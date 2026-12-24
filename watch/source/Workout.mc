@@ -1,5 +1,7 @@
 import Toybox.Activity;
+import Toybox.ActivityMonitor;
 import Toybox.ActivityRecording;
+import Toybox.Math;
 import Toybox.Application;
 import Toybox.Attention;
 import Toybox.Lang;
@@ -17,6 +19,8 @@ class Exercise {
     var done = 0;       // kész munkasorozatok
     var doneWarm = 0;
     var skipped = false;
+    var alts = [];          // cserelehetőségek a naplóból: ["A", id, név, súly, bem. súly, egység, min, max, jelzők]
+    var origin = null;      // cserénél az eredeti gyakorlat azonosítója
 
     function initialize(f) {
         id = f[1];
@@ -54,6 +58,12 @@ class Workout {
     var sumMinutes = 0;     // az utoljára befejezett edzés összegzése
     var sumKg = 0;
     var sumHr = "";
+    var sumEffect = "";     // edzéshatás (0-5)
+    var hrv = null;         // pulzusvariabilitás pihenő alatt (RMSSD, ms)
+
+    var _beats = [];        // az utolsó ütésközök (ms)
+    var _hrvStart = null;   // a pihenő elején mért érték
+    var _beatsOn = false;
 
     var _warned = false;    // a pihenő végi előjelzés megvolt
     var _still = 0;         // ennyi mp óta nem mozog a csukló
@@ -63,6 +73,7 @@ class Workout {
     var _restPeak = 0;      // a pihenő alatt mért legmagasabb pulzus, 0 = nincs korai jelzés
 
     var _rows = [];
+    var _swaps = [];        // [miről, mire, sorozat, bemelegítő]
     var _setStart = 0;
     var _session = null;
     var _named = {};
@@ -109,6 +120,9 @@ class Workout {
                 days.add([f[1], f[2], f[3].equals("1"), []]);
             } else if (f[0].equals("E") && f.size() >= 12 && days.size() > 0) {
                 days[days.size() - 1][3].add(new Exercise(f));
+            } else if (f[0].equals("A") && f.size() >= 9 && days.size() > 0 && days[days.size() - 1][3].size() > 0) {
+                var list = days[days.size() - 1][3];
+                list[list.size() - 1].alts.add(f);
             }
         }
     }
@@ -130,6 +144,7 @@ class Workout {
         day = days[index];
         started = Time.now().value();
         _rows = [];
+        _swaps = [];
         _named = {};
         startSession();
         choose(day[3][0]);
@@ -170,6 +185,7 @@ class Workout {
     }
 
     function startSet() {
+        stopMotion();
         counter = new RepCounter();
         _still = 0;
         _setStart = System.getTimer();
@@ -212,7 +228,38 @@ class Workout {
         return ((System.getTimer() - _setStart) / 1000).toNumber();
     }
 
+    function startBeats() {
+        _beats = [];
+        _hrvStart = null;
+        hrv = null;
+        try {
+            Sensor.registerSensorDataListener(method(:onBeats), {
+                :period => 1,
+                :heartBeatIntervals => { :enabled => true }
+            });
+            _beatsOn = true;
+        } catch (e) {
+            _beatsOn = false;
+        }
+    }
+
+    function onBeats(data as Sensor.SensorData) as Void {
+        var h = data.heartRateData;
+        if (state != ST_REST || h == null) { return; }
+        _beats.addAll(h.heartBeatIntervals);
+        if (_beats.size() > 30) { _beats = _beats.slice(_beats.size() - 30, _beats.size()); }
+        if (_beats.size() < 10) { return; }
+        var sum = 0.0;
+        for (var i = 1; i < _beats.size(); i++) {
+            var d = (_beats[i] as Number) - (_beats[i - 1] as Number);
+            sum += d * d;
+        }
+        hrv = Math.sqrt(sum / (_beats.size() - 1)).toNumber();
+        if (_hrvStart == null) { _hrvStart = hrv; }
+    }
+
     function stopMotion() {
+        _beatsOn = false;
         Sensor.unregisterSensorDataListener();
     }
 
@@ -267,6 +314,55 @@ class Workout {
         if (hadRest) { state = ST_REST; }
     }
 
+    // Foglalt a gép: a gyakorlat a sor végére kerül
+    function later() {
+        var list = day[3];
+        var moved = ex;
+        var at = list.indexOf(moved);
+        list.remove(moved);
+        list.add(moved);
+        for (var i = 0; i < list.size(); i++) {
+            var e = list[(at + i) % list.size()];
+            if (e != moved && e.open()) {
+                choose(e);
+                break;
+            }
+        }
+        persist();
+        buzz(1);
+    }
+
+    // Csere a napló valamelyik alternatívájára; az eredeti a listából visszahozható
+    function swap(index) {
+        var from = ex;
+        var line = from.alts[index];
+        var to = find(line[1]);
+        if (to == null) {
+            var sets = from.sets - from.done;
+            var warm = from.warm - from.doneWarm;
+            _swaps.add([from.id, line[1], sets > 0 ? sets : 1, warm > 0 ? warm : 0]);
+            to = insert(from, line, sets > 0 ? sets : 1, warm > 0 ? warm : 0);
+        }
+        if (!from.finished()) { from.skipped = true; }
+        pick(to);
+        buzz(1);
+    }
+
+    // Az alternatíva az eredeti mögé kerül a mai listában
+    function insert(from, line, sets, warm) {
+        var e = new Exercise(["E", line[1], line[2], sets.toString(), warm.toString(), line[3], line[4], line[5],
+            from.rest.toString(), line[6], line[7], line[8]]);
+        e.alts = from.alts;
+        e.origin = from.id;
+        var list = day[3];
+        var at = list.indexOf(from) + 1;
+        var out = list.slice(0, at);
+        out.add(e);
+        out.addAll(list.slice(at, list.size()));
+        day[3] = out;
+        return e;
+    }
+
     // A mostani utáni első befejezetlen gyakorlat, körbeérve
     function nextExercise() {
         var list = day[3];
@@ -315,6 +411,8 @@ class Workout {
 
     // Másodpercenként hívja a nézet
     function tick() {
+        if (state == ST_REST && !_beatsOn) { startBeats(); }
+        if (state != ST_REST && state != ST_COUNT && _beatsOn) { stopMotion(); }
         if (state == ST_REST && !_warned && _restLen > 5 && restLeft() > 0 && restLeft() <= 3) {
             _warned = true;
             buzz(1);
@@ -341,6 +439,8 @@ class Workout {
         var hr = heart();
         if (hr == null) { return false; }
         if (hr > _restPeak) { _restPeak = hr; }
+        // ha van ütésköz-adat, a variabilitás se legyen alacsonyabb a pihenő elejinél
+        if (hrv != null && _hrvStart != null && hrv < _hrvStart) { return false; }
         return _restPeak >= _zones[1] + 5 && hr <= _zones[1] && restLeft() * 2 <= _restLen;
     }
 
@@ -370,11 +470,13 @@ class Workout {
         var avg = "";
         var max = "";
         var kcal = "";
+        var effect = "";
         var info = Activity.getActivityInfo();
         if (info != null) {
             if (info.averageHeartRate != null) { avg = info.averageHeartRate.toString(); }
             if (info.maxHeartRate != null) { max = info.maxHeartRate.toString(); }
             if (info.calories != null) { kcal = info.calories.toString(); }
+            if (info has :trainingEffect && info.trainingEffect != null) { effect = info.trainingEffect.format("%.1f"); }
         }
         stopSession(_rows.size() > 0);
         var out = null;
@@ -398,6 +500,7 @@ class Workout {
             sumMinutes = ((stop - started) / 60).toNumber();
             sumKg = volume();
             sumHr = avg;
+            sumEffect = effect;
         }
         clear();
         state = out == null ? ST_HOME : ST_SAVED;
@@ -416,6 +519,7 @@ class Workout {
         ex = null;
         counter = null;
         _rows = [];
+        _swaps = [];
         _named = {};
         Application.Storage.deleteValue("live");
         loadPlan();     // tiszta számlálók, és az edzés közben érkezett friss terv
@@ -427,7 +531,9 @@ class Workout {
         for (var i = 0; i < day[3].size(); i++) {
             if (day[3][i].skipped) { passed.add(day[3][i].id); }
         }
-        Application.Storage.setValue("live", [day[0], started, _rows, passed]);
+        var order = [];
+        for (var i = 0; i < day[3].size(); i++) { order.add(day[3][i].id); }
+        Application.Storage.setValue("live", [day[0], started, _rows, passed, _swaps, order]);
     }
 
     function resume() {
@@ -442,6 +548,7 @@ class Workout {
         }
         started = live[1];
         _rows = live[2] as Array;
+        if (live.size() > 5) { restore(live[4] as Array, live[5] as Array); }
         ex = day[3][0];
         for (var i = 0; i < _rows.size(); i++) {
             var f = Util.split(_rows[i], "~");
@@ -466,6 +573,29 @@ class Workout {
         startSession();
         var next = ex.open() ? ex : nextExercise();
         if (next == null) { state = ST_ALLDONE; } else { choose(next); }
+    }
+
+    // Újraindítás után: a cserék és a sorrend visszaállítása
+    function restore(swaps as Array, order as Array) as Void {
+        _swaps = swaps;
+        for (var i = 0; i < swaps.size(); i++) {
+            var s = swaps[i] as Array;
+            var from = find(s[0]);
+            if (from == null) { continue; }
+            for (var j = 0; j < from.alts.size(); j++) {
+                if (from.alts[j][1].equals(s[1])) {
+                    insert(from, from.alts[j], s[2], s[3]);
+                    break;
+                }
+            }
+        }
+        var sorted = [];
+        for (var i = 0; i < order.size(); i++) {
+            var e = find(order[i]);
+            if (e != null) { sorted.add(e); }
+        }
+        if (sorted.size() == day[3].size()) { day[3] = sorted; }
+        ex = day[3][0];
     }
 
     // ---- Garmin tevékenység: ettől fut tovább az app, és méri a pulzust, kalóriát ----
@@ -502,6 +632,31 @@ class Workout {
 
     function stress() {
         try { return latest(SensorHistory.getStressHistory({ :period => 5 })); } catch (e) { return null; }
+    }
+
+    function oxygen() {
+        try { return latest(SensorHistory.getOxygenSaturationHistory({ :period => 5 })); } catch (e) { return null; }
+    }
+
+    // Ennyi órát kér még az óra a regenerálódásra
+    function recoveryHours() {
+        var info = ActivityMonitor.getInfo();
+        return info has :timeToRecovery ? info.timeToRecovery : null;
+    }
+
+    function respiration() {
+        var info = ActivityMonitor.getInfo();
+        return info has :respirationRate ? info.respirationRate : null;
+    }
+
+    function restingHr() {
+        var p = UserProfile.getProfile();
+        return p has :restingHeartRate ? p.restingHeartRate : null;
+    }
+
+    function usualRestingHr() {
+        var p = UserProfile.getProfile();
+        return p has :averageRestingHeartRate ? p.averageRestingHeartRate : null;
     }
 
     function latest(history as SensorHistory.SensorHistoryIterator) as Number? {

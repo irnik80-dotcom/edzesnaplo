@@ -57,9 +57,10 @@ class MainDelegate extends WatchUi.BehaviorDelegate {
         else if (action == :refresh) { _sync.refresh(); }
         else if (action == :begin) { _w.begin(_w.suggested()); }
         else if (action == :days) { openDays(); }
+        else if (action == :status) { openStatus(); }
         else if (action == :list) { openList(); }
         else if (action == :weight) { _w.changeWeight(value); }
-        else if (action == :pass) { _w.pass(); }
+        else if (action == :pass) { openSkip(); }
         else if (action == :start) { _w.startSet(); }
         else if (action == :end) { _w.endSet(); }
         else if (action == :reps) { _w.changeReps(value); }
@@ -112,6 +113,44 @@ class MainDelegate extends WatchUi.BehaviorDelegate {
         WatchUi.pushView(menu, new PickDelegate(self, :exercise), WatchUi.SLIDE_UP);
     }
 
+    // A kezdőképernyő tetejére koppintva: minden mai mérés
+    function openStatus() {
+        var menu = new WatchUi.Menu2({ :title => "Mai állapot" });
+        row(menu, "Body Battery", _w.bodyBattery(), "");
+        row(menu, "Stressz", _w.stress(), "");
+        row(menu, "Regenerálódás", _w.recoveryHours(), " óra");
+        var hr = _w.restingHr();
+        var usual = _w.usualRestingHr();
+        var note = hr != null && usual != null && hr >= usual + 5 ? " bpm, magas" : " bpm";
+        row(menu, "Nyugalmi pulzus", hr, note);
+        row(menu, "Véroxigén", _w.oxygen(), " %");
+        row(menu, "Légzés", _w.respiration(), " /perc");
+        WatchUi.pushView(menu, new PickDelegate(self, :info), WatchUi.SLIDE_UP);
+    }
+
+    function row(menu, label, value, unit) {
+        menu.addItem(new WatchUi.MenuItem(label, value == null ? "nincs adat" : value.toString() + unit, label, {}));
+    }
+
+    // "Ma nem" gomb: mi legyen a gyakorlattal
+    function openSkip() {
+        var menu = new WatchUi.Menu2({ :title => "Ma nem?" });
+        menu.addItem(new WatchUi.MenuItem("Kihagyom", "ma kimarad", :pass, {}));
+        menu.addItem(new WatchUi.MenuItem("Később", "a sor végére", :later, {}));
+        if (_w.ex.alts.size() > 0) {
+            menu.addItem(new WatchUi.MenuItem("Csere", "másik gyakorlat", :swap, {}));
+        }
+        WatchUi.pushView(menu, new PickDelegate(self, :skipmenu), WatchUi.SLIDE_UP);
+    }
+
+    function openSwaps() {
+        var menu = new WatchUi.Menu2({ :title => "Csere" });
+        for (var i = 0; i < _w.ex.alts.size(); i++) {
+            menu.addItem(new WatchUi.MenuItem(_w.ex.alts[i][2], null, i, {}));
+        }
+        WatchUi.pushView(menu, new PickDelegate(self, :alternative), WatchUi.SLIDE_UP);
+    }
+
     function openMenu() {
         var menu = new WatchUi.Menu2({ :title => "Edzés" });
         menu.addItem(new WatchUi.MenuItem("Folytatás", null, :resume, {}));
@@ -129,8 +168,15 @@ class MainDelegate extends WatchUi.BehaviorDelegate {
 
     function picked(kind, id) {
         WatchUi.popView(WatchUi.SLIDE_DOWN);
+        if (kind == :info) { return; }
         if (kind == :day) { _w.begin(id); }
         else if (kind == :exercise) { _w.pick(_w.day[3][id]); }
+        else if (kind == :alternative) { _w.swap(id); }
+        else if (kind == :skipmenu) {
+            if (id == :pass) { _w.pass(); }
+            else if (id == :later) { _w.later(); }
+            else { openSwaps(); }
+        }
         else if (id == :list) { openList(); }
         else if (id == :cancel) { _w.cancelSet(); }
         else if (id == :undo) { _w.undo(); }

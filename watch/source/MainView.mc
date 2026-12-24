@@ -196,7 +196,8 @@ class MainView extends WatchUi.View {
             stepper(0.88, 0.525, 0.08, true, :weight);
         }
         var hint = e.flag("s") ? "oldalanként" : (e.flag("a") ? "rásegítés" : (e.flag("p") ? "plusz súly" : ""));
-        text(0.64, Graphics.FONT_XTINY, GRAY, hint);
+        var plates = Util.plates(e, _w.weight);
+        text(0.64, Graphics.FONT_XTINY, GRAY, plates == null ? hint : plates);
         button(0.27, 0.73, 0.46, 0.15, GO, "Kezdés", :start);
     }
 
@@ -224,7 +225,7 @@ class MainView extends WatchUi.View {
     }
 
     function drawRest() {
-        text(0.12, Graphics.FONT_XTINY, ACCENT, "Pihenő");
+        text(0.12, Graphics.FONT_XTINY, ACCENT, "Pihenő   " + Util.clock(_w.elapsed()));
         text(0.29, Graphics.FONT_NUMBER_MEDIUM, Graphics.COLOR_WHITE, Util.clock(_w.restLeft()));
         heartLine(0.43, "");
         var e = _w.ex;
@@ -242,9 +243,11 @@ class MainView extends WatchUi.View {
     }
 
     function drawSaved() {
-        text(0.28, Graphics.FONT_MEDIUM, Graphics.COLOR_WHITE, "Szép munka!");
-        text(0.42, Graphics.FONT_XTINY, GRAY, _w.saved.toString() + " sorozat elmentve");
-        block(0.54, 0.84, 0.16, Graphics.FONT_XTINY, ACCENT, _sync.message);
-        button(0.30, 0.68, 0.40, 0.15, GO, "Rendben", :home);
+        text(0.17, Graphics.FONT_MEDIUM, Graphics.COLOR_WHITE, "Szép munka!");
+        text(0.32, Graphics.FONT_XTINY, Graphics.COLOR_WHITE, _w.saved.toString() + " sorozat, " + _w.sumMinutes + " perc");
+        text(0.43, Graphics.FONT_XTINY, GRAY, _w.sumKg > 0 ? _w.sumKg + " kg összesen" : "");
+        text(0.53, Graphics.FONT_XTINY, GRAY, _w.sumHr.equals("") ? "" : "átlagpulzus " + _w.sumHr);
+        block(0.64, 0.84, 0.14, Graphics.FONT_XTINY, ACCENT, _sync.message);
+        button(0.30, 0.75, 0.40, 0.14, GO, "Rendben", :home);
     }
 }

@@ -49,6 +49,12 @@ class Workout {
     var started = 0;        // unix mp
     var saved = 0;          // utoljára befejezett edzés sorozatai
     var counter = null;
+    var sumMinutes = 0;     // az utoljára befejezett edzés összegzése
+    var sumKg = 0;
+    var sumHr = "";
+
+    var _warned = false;    // a pihenő végi előjelzés megvolt
+    var _still = 0;         // ennyi mp óta nem mozog a csukló
 
     var _zones = null;      // pulzuszónák a Garmin-profilból
     var _restLen = 0;       // a futó pihenő tervezett hossza (mp)
@@ -152,6 +158,7 @@ class Workout {
 
     function startSet() {
         counter = new RepCounter();
+        _still = 0;
         _setStart = System.getTimer();
         state = ST_COUNT;
         try {
@@ -170,6 +177,22 @@ class Workout {
         if (state != ST_COUNT || counter == null || a == null) { return; }
         if (a.x == null || a.y == null || a.z == null) { return; }
         counter.feed(a.x, a.y, a.z);
+        // legalább 3 ismétlés után 5 mp mozdulatlanság lezárja a sorozatot (tartásos gyakorlatnál nem)
+        if (ex.flag("t") || counter.count < 3) { return; }
+        _still = (still(a.x) && still(a.y) && still(a.z)) ? _still + 1 : 0;
+        if (_still >= 5) { endSet(); }
+    }
+
+    function still(v as Array) as Boolean {
+        if (v.size() == 0) { return false; }
+        var lo = v[0] as Number;
+        var hi = lo;
+        for (var i = 1; i < v.size(); i++) {
+            var x = v[i] as Number;
+            if (x < lo) { lo = x; }
+            if (x > hi) { hi = x; }
+        }
+        return hi - lo < 150;
     }
 
     function setSeconds() {
@@ -216,6 +239,7 @@ class Workout {
         }
         restEnd = System.getTimer() + ex.rest * 1000;
         _restLen = ex.rest;
+        _warned = false;
         var hr = heart();
         _restPeak = hr == null ? 0 : hr;
         persist();
@@ -271,11 +295,16 @@ class Workout {
 
     function addRest() {
         restEnd += 15000;
+        _warned = false;
         _restPeak = 0;      // aki több pihenőt kér, annak ne szóljon előbb
     }
 
     // Másodpercenként hívja a nézet
     function tick() {
+        if (state == ST_REST && !_warned && _restLen > 5 && restLeft() > 0 && restLeft() <= 3) {
+            _warned = true;
+            buzz(1);
+        }
         if (state == ST_REST && (restLeft() == 0 || recovered())) {
             state = ST_READY;
             buzz(3);
@@ -299,6 +328,25 @@ class Workout {
         if (hr == null) { return false; }
         if (hr > _restPeak) { _restPeak = hr; }
         return _restPeak >= _zones[1] + 5 && hr <= _zones[1] && restLeft() * 2 <= _restLen;
+    }
+
+    function elapsed() {
+        return Time.now().value() - started;
+    }
+
+    // Megemelt összsúly kg-ban: bemelegítő, testsúlyos, rásegítéses és időre végzett sorozat nélkül
+    function volume() {
+        var total = 0.0;
+        for (var i = 0; i < _rows.size(); i++) {
+            var f = Util.split(_rows[i], "~");
+            var e = find(f[0]);
+            if (e == null || f[2].equals("1") || f[3].equals("") || e.flag("a") || e.flag("t")) { continue; }
+            var kg = f[3].toFloat() * Util.num(f[5], 0);
+            if (f[4].equals("lb")) { kg *= 0.4536; }
+            if (e.flag("m")) { kg *= 2; }
+            total += kg;
+        }
+        return (total + 0.5).toNumber();
     }
 
     // ---- vége ----
@@ -329,6 +377,14 @@ class Workout {
             out = [started.toString(), text];
         }
         saved = _rows.size();
+        if (out != null) {
+            var stop = Time.now().value();
+            var lastSet = Util.num(Util.split(_rows[_rows.size() - 1], "~")[6], stop);
+            if (stop - lastSet > 3600) { stop = lastSet; }
+            sumMinutes = ((stop - started) / 60).toNumber();
+            sumKg = volume();
+            sumHr = avg;
+        }
         clear();
         state = out == null ? ST_HOME : ST_SAVED;
         return out;

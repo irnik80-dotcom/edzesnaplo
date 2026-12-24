@@ -1288,6 +1288,8 @@ function tickRest() {
   $('rest-l').textContent = 'Pihenő' + restKcal(); $('rest-p').innerHTML = paceTxt(); $('rest-ring').style.strokeDashoffset = (150.8 * (1 - left / restLen)).toFixed(1);
 }
 $('rest-plus').onclick = () => { if ($('rest').classList.contains('end')) { startRest(15); return; } restEnd += 15000; restLen += 15; };
+// amíg a pihenő sáv látszik, a lap alján annyival több hely van, hogy ne takarja el a „Befejezés” gombot (a sáv magassága változik)
+if (window.ResizeObserver) new ResizeObserver(() => { const h = $('rest').offsetHeight; $('main').style.paddingBottom = h ? `calc(${h + 110}px + env(safe-area-inset-bottom))` : ''; }).observe($('rest'));
 $('rest-x').onclick = () => { clearInterval(restTick); restEnd = 0; $('rest').hidden = true; $('rest-s').textContent = ''; };
 
 // képernyő ébren tartása edzés közben

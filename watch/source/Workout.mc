@@ -16,6 +16,7 @@ class Exercise {
     var id; var name; var sets; var warm; var w; var warmW; var unit; var rest; var min; var max; var flags;
     var done = 0;       // kész munkasorozatok
     var doneWarm = 0;
+    var skipped = false;
 
     function initialize(f) {
         id = f[1];
@@ -34,6 +35,7 @@ class Exercise {
     function flag(c) { return flags.find(c) != null; }
     function warming() { return doneWarm < warm; }
     function finished() { return done >= sets; }
+    function open() { return !skipped && !finished(); }
 }
 
 // Az edzés állapota. Minden sorozat után a tárhelyre is mentünk, így lemerülés után is folytatható.
@@ -144,8 +146,19 @@ class Workout {
     // Választás a listából; a futó pihenő közben megy tovább
     function pick(e) {
         var resting = state == ST_REST;
+        e.skipped = false;
         choose(e);
         if (resting && restLeft() > 0) { state = ST_REST; }
+        persist();
+    }
+
+    // A mostani gyakorlat kihagyása; a listából kiválasztva visszahozható
+    function pass() {
+        ex.skipped = true;
+        persist();
+        var next = nextExercise();
+        if (next == null) { state = ST_ALLDONE; } else { choose(next); }
+        buzz(1);
     }
 
     function changeWeight(sign) {
@@ -260,7 +273,7 @@ class Workout {
         var at = list.indexOf(ex);
         for (var i = 1; i <= list.size(); i++) {
             var e = list[(at + i) % list.size()];
-            if (!e.finished()) { return e; }
+            if (e.open()) { return e; }
         }
         return null;
     }
@@ -273,6 +286,7 @@ class Workout {
         var e = find(f[0]);
         if (e != null) {
             if (f[2].equals("1")) { e.doneWarm--; } else { e.done--; }
+            e.skipped = false;
             choose(e);
             if (!f[3].equals("")) { weight = f[3].toFloat(); }
         }
@@ -409,7 +423,11 @@ class Workout {
 
     // ---- mentés, folytatás ----
     function persist() {
-        Application.Storage.setValue("live", [day[0], started, _rows]);
+        var passed = [];
+        for (var i = 0; i < day[3].size(); i++) {
+            if (day[3][i].skipped) { passed.add(day[3][i].id); }
+        }
+        Application.Storage.setValue("live", [day[0], started, _rows, passed]);
     }
 
     function resume() {
@@ -438,8 +456,15 @@ class Workout {
             }
             ex = e;
         }
+        if (live.size() > 3) {
+            var passed = live[3] as Array;
+            for (var i = 0; i < passed.size(); i++) {
+                var e = find(passed[i]);
+                if (e != null) { e.skipped = true; }
+            }
+        }
         startSession();
-        var next = ex.finished() ? nextExercise() : ex;
+        var next = ex.open() ? ex : nextExercise();
         if (next == null) { state = ST_ALLDONE; } else { choose(next); }
     }
 

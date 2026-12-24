@@ -59,6 +59,7 @@ class MainDelegate extends WatchUi.BehaviorDelegate {
         else if (action == :days) { openDays(); }
         else if (action == :list) { openList(); }
         else if (action == :weight) { _w.changeWeight(value); }
+        else if (action == :pass) { _w.pass(); }
         else if (action == :start) { _w.startSet(); }
         else if (action == :end) { _w.endSet(); }
         else if (action == :reps) { _w.changeReps(value); }
@@ -105,7 +106,7 @@ class MainDelegate extends WatchUi.BehaviorDelegate {
         for (var i = 0; i < list.size(); i++) {
             var e = list[i];
             menu.addItem(new WatchUi.MenuItem(e.name,
-                (e.finished() ? "kész  " : "") + e.done.toString() + "/" + e.sets.toString(), i, {}));
+                (e.finished() ? "kész  " : (e.skipped ? "kihagyva  " : "")) + e.done.toString() + "/" + e.sets.toString(), i, {}));
             if (e == _w.ex) { menu.setFocus(i); }
         }
         WatchUi.pushView(menu, new PickDelegate(self, :exercise), WatchUi.SLIDE_UP);

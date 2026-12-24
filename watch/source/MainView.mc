@@ -198,7 +198,8 @@ class MainView extends WatchUi.View {
         var hint = e.flag("s") ? "oldalanként" : (e.flag("a") ? "rásegítés" : (e.flag("p") ? "plusz súly" : ""));
         var plates = Util.plates(e, _w.weight);
         text(0.64, Graphics.FONT_XTINY, GRAY, plates == null ? hint : plates);
-        button(0.27, 0.73, 0.46, 0.15, GO, "Kezdés", :start);
+        button(0.17, 0.73, 0.27, 0.15, ACCENT, "Ma nem", :pass);
+        button(0.47, 0.73, 0.36, 0.15, GO, "Kezdés", :start);
     }
 
     function drawCount() {

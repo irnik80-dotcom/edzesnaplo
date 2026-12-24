@@ -292,7 +292,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-24 10:46 UTC';
+const APPVER = '2026-12-24 16:44 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -758,6 +758,7 @@ function delSess(id) {
 }
 function doPushCloud() {
   if (!Gym.cloud) return;
+  watchPublish();
   track(Gym.cloud.setDoc(clone({ plan: S.plan, settings: S.settings, cur: S.cur, at: S.at, name: (Gym.cloud.me || {}).name || '', email: (Gym.cloud.me || {}).email || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length })));
 }
 function pushCloud() {
@@ -824,12 +825,13 @@ Gym.attach = async (api, uid) => {
   Gym.cloud = api;
   save();
   render();
+  watchListen();
   // admin: ha a Firestore-szabályok engedik a többiek listázását
   if (api.adminList) api.adminList().then((list) => { Gym.admin = list; render(); }).catch(() => { Gym.admin = null; });
 };
 Gym.detach = () => {
   try { localStorage.setItem(KEY + '.bak', JSON.stringify({ t: Date.now(), S })); } catch (e) {} // kilépés előtt biztonsági másolat
-  Gym.cloud = null; Gym.admin = null; ADM = null; S = fresh(); save(false); render();
+  watchUnlisten(); Gym.cloud = null; Gym.admin = null; ADM = null; S = fresh(); save(false); render();
 };
 window.hasLiveWorkout = () => Object.values(S.cur || {}).some(started);
 // több megnyitott lap/ablak: ha egy másik lap újabb állapotot mentett, ez átveszi (a régi lap ne írja felül)
@@ -1364,10 +1366,11 @@ function incFor(ex, w) {
   if (exU(ex) === 'lb') return (w * LB < 40 ? 5 : 10) / LB;
   return w < 10 ? 1 : w < 40 ? 2.5 : 5;
 }
-function finishDay(day) {
+// w: az óráról érkezett edzés adatai (id, date, extra gyakorlatok, pulzus); nélküle a telefonon futó edzést zárja le
+function finishDay(day, w) {
   const c = S.cur[day.id];
   const items = [], seenEx = new Set();
-  if (c) for (const ex of dayEx(day)) {
+  if (c) for (const ex of dayEx(day).concat(w ? w.extra : [])) {
     if (seenEx.has(ex.id)) continue; seenEx.add(ex.id);
     const all = (c.sets[ex.id] || []).filter((s) => s && s.d).map((s) => Object.assign(s.wu ? { w: s.w, r: s.r, wu: 1 } : { w: s.w, r: s.r }, s.t ? { t: s.t } : {}));
     if (!all.length) continue;
@@ -1415,12 +1418,14 @@ function finishDay(day) {
     }
   }
   if (!items.length) { toast('Még nincs kipipált sorozat.'); return; }
-  const sess = { id: newId(), date: Date.now(), t0: started(c) ? c.t0 : Date.now(), day: day.id, dayName: day.name, items };
+  const end = w ? w.date : Date.now();
+  const sess = { id: w ? w.id : newId(), date: end, t0: started(c) ? c.t0 : end, day: day.id, dayName: day.name, items };
+  if (w) { sess.watch = 1; for (const k of ['hrA', 'hrM', 'kcalW']) if (w[k]) sess[k] = w[k]; }
   if (c.pz && c.pz.length) sess.pz = c.pz.map((q) => ({ a: q.a, b: q.b == null ? sess.date : q.b }));
   const prs = findPRs(sess); if (prs.length) sess.prs = prs;
   const kc = estKcal(sess, S.settings.bw); if (kc != null) { sess.kcal = kc; sess.kcalNet = Math.max(0, kc - restBurn(sess.t0, sess.date, S.settings.bw, sess.pz)); }
   if (c.order && c.order.length) sess.order = c.order.slice();
-  S.sessions.unshift(sess);
+  S.sessions.unshift(sess); if (w) S.sessions.sort((a, b) => b.date - a.date);
   const moved = S.settings.autoOrder !== false && learnOrder(day);
   delete S.cur[day.id];
   pushSess(sess);
@@ -1428,6 +1433,119 @@ function finishDay(day) {
   render();
   celebrate(sess);
   if (moved) setTimeout(() => toast('Sorrend igazítva ahhoz, ahogy edzel'), 2500);
+}
+
+// ---------- Garmin óra (watch/ mappa) ----------
+// Az óra nem lép be a fiókba. Egy hosszú, véletlen kulcs (S.settings.watch) nyit egyetlen dokumentumot:
+//   gymWatch/{kulcs}        a terv tömör másolata (ezt az app írja, az óra olvassa)
+//   gymWatch/{kulcs}/in/*   a kész edzések (ezt az óra írja, az app átveszi és törli)
+// A kulcsot az óra egy 8 jegyű, pár percig élő kóddal veszi át (gymPair/{kód}).
+const wtxt = (t) => String(t == null ? '' : t).replace(/–/g, '-').replace(/[~^\s]+/g, ' ').trim(); // elválasztók: ~ mező, ^ sor
+const TIMED_RE = /\d\s*(mp|sec|s)\b/i;
+function watchPlan() {
+  const sd = suggestDay(), out = [];
+  for (const d of S.plan.days) {
+    out.push(['D', d.id, wtxt(d.name), d.id === sd ? 1 : 0].join('~'));
+    for (const ex of dayEx(d)) {
+      const u = exU(ex), [mn, mx] = range(ex.reps), bw = isBW(ex);
+      const fl = (bw ? 'b' : '') + (ex.side ? 's' : '') + (ex.pair ? 'm' : '') + (ex.assist ? 'a' : '') + (ex.plus ? 'p' : '') + (TIMED_RE.test(ex.reps || '') ? 't' : '');
+      out.push(['E', ex.id, wtxt(ex.name), ex.sets || 1, ex.wu || 0, bw || ex.w == null ? '' : toU(ex.w, u), bw || wuW(ex) == null ? '' : toU(wuW(ex), u), u, ex.rest == null ? S.settings.rest : ex.rest, mn, mx, fl].join('~'));
+    }
+  }
+  return out.join('^');
+}
+let watchLast = null, watchStop = null, watchBusy = false, watchCode = null;
+function watchPublish() {
+  const k = S.settings.watch; if (!k || !Gym.cloud || !Gym.cloud.watchPut) return;
+  const t = watchPlan(); if (watchLast === k + t) return;
+  watchLast = k + t;
+  Gym.cloud.watchPut(k, t).catch((e) => { watchLast = null; console.warn('Az óra terve nem frissült', e); });
+}
+function watchUnlisten() { if (watchStop) watchStop(); watchStop = null; watchLast = null; watchCode = null; }
+function watchListen() {
+  if (watchStop) { watchStop(); watchStop = null; }
+  const k = S.settings.watch; if (!k || !Gym.cloud || !Gym.cloud.watchListen) return;
+  watchPublish();
+  watchStop = Gym.cloud.watchListen(k, (docs) => watchTake(k, docs));
+}
+function watchTake(k, docs) {
+  if (watchBusy) return; watchBusy = true;
+  try {
+    for (const d of docs) {
+      let ok = false;
+      try { ok = watchImport(d.id, d.s); } catch (e) { console.error('Órás edzés átvétele', e); }
+      // hibás bejegyzés nem törlődik; a sikeres (vagy már átvett) igen
+      if (ok) Gym.cloud.watchDone(k, d.id).catch(console.warn);
+    }
+  } finally { watchBusy = false; }
+}
+// 1. sor: nap, kezdés, vége (mp), átlag- és max. pulzus, kcal, nap neve; utána soronként egy sorozat
+function watchImport(sid, text) {
+  const id = 'w' + sid;
+  if (S.sessions.some((x) => x.id === id) || (S.dels || []).includes(id)) return true;
+  const [head, ...rows] = String(text || '').split('^').map((l) => l.split('~'));
+  const num = (v) => (v === '' || v == null || isNaN(+v) ? null : +v);
+  const t0 = num(head[1]) * 1000, date = num(head[2]) * 1000;
+  if (!t0 || !date || date < t0) return false;
+  const day = dayById(head[0]) || { id: head[0], name: head[6] || 'Órás edzés', ex: [] };
+  const all = S.plan.days.flatMap((d) => dayEx(d)), here = new Set(dayEx(day).map((x) => x.id));
+  const sets = {}, order = [], extra = [];
+  for (const [ex, name, wu, w, u, r, t] of rows) {
+    if (!ex) continue;
+    let e = dayEx(day).find((x) => x.id === ex) || extra.find((x) => x.id === ex);
+    if (!e) { // időközben törölt vagy áthelyezett gyakorlat: a naplóba bekerül, a tervet nem módosítja
+      const o = all.find((x) => x.id === ex);
+      e = Object.assign({}, o || { id: ex, name: name || 'Gyakorlat', w: num(w), unit: u, reps: '' }, { alt: (o && o.alt) || 1 }); extra.push(e);
+    }
+    if (!sets[ex]) { sets[ex] = []; order.push(ex); }
+    const z = { d: 1, w: isBW(e) ? workW(e) : fromU(w, u), r: num(r), t: num(t) * 1000 };
+    if (+wu) z.wu = 1;
+    sets[ex].push(z);
+  }
+  if (!order.length) return true;
+  for (const ex of dayEx(day)) if (sets[ex.id] && here.has(ex.id)) { // a kimaradt sorozatok is számítanak a „mind megvolt” jelzésnél
+    const miss = (ex.sets || 1) - sets[ex.id].filter((z) => !z.wu).length;
+    for (let i = 0; i < miss; i++) sets[ex.id].push({ d: 0, w: workW(ex), r: null });
+  }
+  // a telefonon épp futó edzés (ha van) érintetlen marad
+  const keep = S.cur[day.id];
+  S.cur[day.id] = { t0, go: 1, sets, order };
+  try { finishDay(day, { id, date, extra, hrA: num(head[3]), hrM: num(head[4]), kcalW: num(head[5]) }); }
+  finally { if (keep) S.cur[day.id] = keep; else delete S.cur[day.id]; }
+  save();
+  return S.sessions.some((x) => x.id === id);
+}
+function watchLine(s) {
+  if (!s.watch) return '';
+  const a = []; if (s.hrA) a.push('átlagpulzus ' + s.hrA); if (s.hrM) a.push('max. ' + s.hrM); if (s.kcalW) a.push(s.kcalW + ' kcal az óra szerint');
+  return `<div class="meta">⌚ Óráról${a.length ? ': ' + a.join(' · ') : ''}</div>`;
+}
+function watchCard() {
+  if (!Gym.cloud || !Gym.cloud.watchPut) return '';
+  const on = !!S.settings.watch, live = watchCode && watchCode.exp > Date.now();
+  return `<div class="card f"><b>⌚ Garmin óra</b>
+    ${live ? `<p class="meta">Írd be az órán ezt a kódot (8 percig érvényes):</p><div style="font:700 34px ui-monospace,monospace;letter-spacing:3px;text-align:center">${esc(watchCode.code.slice(0, 4))} ${esc(watchCode.code.slice(4))}</div>`
+    : `<p class="meta">${on ? '✅ Van összekapcsolt óra. Az órán befejezett edzés magától megjelenik a naplóban.' : 'Az edzés az óráról is vezethető: kiírja a következő sorozatot, számolja az ismétlést és a pihenőt.'}</p>`}
+    <div class="row"><button class="btn s" data-act="watchpair">${live ? 'Új kód' : on ? 'Kód az órához' : 'Óra összekapcsolása'}</button>${on ? '<span class="grow"></span><button class="btn s w" data-act="watchoff">Leválasztás</button>' : ''}</div></div>`;
+}
+async function watchPair() {
+  const rnd = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)));
+  const key = S.settings.watch || rnd(20).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e8).padStart(8, '0');
+  try {
+    await Gym.cloud.watchPut(key, watchPlan());
+    const exp = Date.now() + 8 * 60000;
+    await Gym.cloud.watchPairPut(code, key, exp);
+    watchCode = { code, exp };
+    if (S.settings.watch !== key) { S.settings.watch = key; save(); watchListen(); }
+    render(); setTimeout(render, 8 * 60000 + 500);
+  } catch (e) { console.warn(e); toast(e && e.code === 'permission-denied' ? 'Az adatbázis szabályai még nem engedik (lásd README, Garmin óra)' : 'Nem sikerült, nézd meg az internetet'); }
+}
+async function watchOff() {
+  if (!confirm('Leválasztod az órát? Az órán lévő, még fel nem küldött edzés nem fog átjönni.')) return;
+  const k = S.settings.watch; watchUnlisten();
+  try { await Gym.cloud.watchDrop(k); } catch (e) { console.warn(e); toast('Nem sikerült, próbáld újra'); watchListen(); return; }
+  delete S.settings.watch; save(); render(); toast('Óra leválasztva');
 }
 
 // ---------- „Foglalt a gép”: hasonló gyakorlatok ----------
@@ -2051,7 +2169,7 @@ function logList(X) {
       if (it.bw) { const bw = it.sets.find((x) => x.w != null); h += `<li>${esc(it.name)}: <span>${it.sets.map((x) => (x.wu ? 'B ' : '') + (x.r == null ? '?' : x.r)).join(', ')} ism.${bw ? ` (testsúly ${toU(bw.w)} ${unit()})` : ''}</span>${nb}</li>`; }
       else h += `<li>${esc(it.name)}: <span>${it.sets.map((x) => (x.wu ? 'B ' : '') + (x.w == null ? '–' : toU(x.w, u)) + '×' + (x.r == null ? '?' : x.r)).join(', ')} (${u})</span>${nb}</li>`;
     }
-    h += '</ul>' + (s.note ? `<div class="snote">📝 ${esc(s.note)}</div>` : '') + restLine(s) + `<button class="btn s detbtn" data-act="logdet" data-id="${esc(s.id)}">${openDet.has(s.id) ? '▴ Részletek elrejtése' : '▾ Részletes napló (időpontok, pihenők)'}</button>` + (openDet.has(s.id) ? sessDetail(s, exById) : '') + (s.prs ? `<ul class="prs">${s.prs.map((x) => `<li>🏅 ${esc(x.name)}: ${esc(x.txt)}</li>`).join('')}</ul>` : '') + '</div>';
+    h += '</ul>' + (s.note ? `<div class="snote">📝 ${esc(s.note)}</div>` : '') + watchLine(s) + restLine(s) + `<button class="btn s detbtn" data-act="logdet" data-id="${esc(s.id)}">${openDet.has(s.id) ? '▴ Részletek elrejtése' : '▾ Részletes napló (időpontok, pihenők)'}</button>` + (openDet.has(s.id) ? sessDetail(s, exById) : '') + (s.prs ? `<ul class="prs">${s.prs.map((x) => `<li>🏅 ${esc(x.name)}: ${esc(x.txt)}</li>`).join('')}</ul>` : '') + '</div>';
   }
   return h;
 }
@@ -2277,6 +2395,7 @@ function renderSettings() {
       <p class="err" id="login-err"></p>
     </div>
     <button class="btn" id="logout" ${Gym.who ? '' : 'hidden'}>Kilépés</button></div>`;
+  h += watchCard();
   h += `<div class="card"><b>Napok</b><p class="meta">A fül felirata legyen rövid (pl. A).</p>`;
   S.plan.days.forEach((d, i) => {
     h += `<div class="f" style="border-top:1px solid var(--line);padding-top:10px;margin-top:10px" data-day="${i}">
@@ -2430,6 +2549,8 @@ $('main').addEventListener('click', (e) => {
       save(); render(); toast('Bérlet érvényes: ' + S.settings.pass.replace(/-/g, '.') + '.'); break;
     }
     case 'passdel': S.settings.pass = ''; S.settings.passNext = ''; save(); render(); break;
+    case 'watchpair': watchPair(); break;
+    case 'watchoff': watchOff(); break;
     case 'admback': ADM = null; render(); break;
     case 'admview': ADM.view = b.dataset.v; render(); break;
   }

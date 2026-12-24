@@ -91,6 +91,15 @@ async function start() {
         listSessions: async () => (await F.getDocs(col)).docs.map((d) => d.data()),
         addSession: (s) => F.setDoc(F.doc(col, s.id), s),
         delSession: (id) => F.deleteDoc(F.doc(col, id)),
+        // Garmin óra: a terv tömör másolata, párosító kód, beérkező edzések
+        watchPut: (k, days) => F.setDoc(F.doc(db, 'gymWatch', k), { uid: u.uid, days, at: Date.now() }),
+        watchPairPut: (code, k, exp) => F.setDoc(F.doc(db, 'gymPair', code), { uid: u.uid, key: k, exp: F.Timestamp.fromMillis(exp) }),
+        watchListen: (k, cb) => F.onSnapshot(F.collection(db, 'gymWatch', k, 'in'), (q) => cb(q.docs.map((d) => ({ id: d.id, s: d.data().s }))), (e) => console.warn('Óra figyelése', e)),
+        watchDone: (k, id) => F.deleteDoc(F.doc(db, 'gymWatch', k, 'in', id)),
+        watchDrop: async (k) => {
+          for (const d of (await F.getDocs(F.collection(db, 'gymWatch', k, 'in'))).docs) await F.deleteDoc(d.ref);
+          await F.deleteDoc(F.doc(db, 'gymWatch', k));
+        },
         me: { name: u.displayName || '', email: u.email || '' },
         // admin (csak ha a szabályok engedik): mindenki listája, más naplója és terve
         adminList: async () => {

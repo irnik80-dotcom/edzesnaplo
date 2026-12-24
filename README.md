@@ -31,3 +31,15 @@ A bejelentkezéshez nem kell más: az `irnik80-dotcom.github.io` domain már eng
 - **Súly frissítése:** ha más súllyal csináltad, az utolsó sorozat súlya lesz a következő alkalom kiinduló súlya. Ha minden sorozatban elérted a tartomány tetejét, megjelenik az **⬆ emelhetsz** jelzés.
 - **Szerkesztés:** a nap fülén **✎ Szerkesztés** → gyakorlat módosítása, törlése, sorrend, új gyakorlat. Napokat a ⚙ fülön lehet hozzáadni, átnevezni, törölni.
 - **Mentés fájlba:** ⚙ → Letöltés / Visszatöltés (JSON).
+
+## Garmin óra (Venu 4 41 mm)
+A `watch/` mappa az óra appja (Connect IQ, Monkey C). Letölti a tervet, sorozatonként vezet, számolja az ismétlést (a végén rákérdez, −/+ gombbal javítható), méri a pihenőt, és a kész edzést visszaküldi a naplóba.
+
+1. **Szabályok:** a `firestore-gym.rules` „Garmin óra” részét is másold be a Firestore-szabályokhoz, majd Publish.
+2. **Fordítás:** Connect IQ SDK Manager (friss SDK + **Venu 4 41mm** eszköz), VS Code + **Monkey C** bővítmény. Nyisd meg a `watch` mappát, Ctrl+Shift+P: `Monkey C: Build for Device`.
+3. **Telepítés:** a kapott `.prg` fájlt USB-n másold az óra `GARMIN/Apps` mappájába.
+4. **Párosítás:** napló → ⚙ → **Garmin óra** → Óra összekapcsolása, és a 8 jegyű kódot írd be az órán. Annak a fióknak a tervét kapja, amelyikkel a naplóban be vagy lépve.
+
+A befejezett edzést az óra a telefonon át tölti fel; net nélkül eltárolja és később újrapróbálja. A naplóba akkor kerül be (és a súlyok akkor frissülnek), amikor a naplót legközelebb megnyitod. Az edzés erősítő edzésként a Garmin Connectbe is bekerül.
+
+Az óra nem lép be a fiókba: egy véletlen kulccsal csak a terv másolatát olvassa és a kész edzéseket küldi be. A **Leválasztás** ezt megszünteti.

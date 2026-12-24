@@ -9,3 +9,34 @@
         allow write: if isMe(uid);
       }
     }
+
+    // ---- Garmin óra az edzésnaplóhoz ----
+    // Az óra nem lép be: a 40 jegyű véletlen kulcs ismerete ad hozzáférést ehhez az egy dokumentumhoz.
+    // Listázni senki nem tud, a kulcsot csak a tulajdonos hozhatja létre.
+    match /gymWatch/{key} {
+      allow get: if true;
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid && key.matches('^[0-9a-f]{40}$');
+      allow update: if request.auth != null && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      match /in/{sid} {
+        allow create: if exists(/databases/$(database)/documents/gymWatch/$(key))
+          && sid.matches('^[0-9]{9,12}$')
+          && request.resource.data.keys().hasOnly(['s'])
+          && request.resource.data.s is string && request.resource.data.s.size() < 20000;
+        allow read, delete: if request.auth != null
+          && get(/databases/$(database)/documents/gymWatch/$(key)).data.uid == request.auth.uid;
+      }
+    }
+    // Párosító kód: legfeljebb 10 percig olvasható.
+    match /gymPair/{code} {
+      allow get: if resource == null || resource.data.exp > request.time;
+      allow create: if pairOk(code);
+      allow update: if pairOk(code) && (resource.data.uid == request.auth.uid || resource.data.exp < request.time);
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      function pairOk(c) {
+        return request.auth != null && c.matches('^[0-9]{8}$')
+          && request.resource.data.keys().hasOnly(['uid', 'key', 'exp'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.exp <= request.time + duration.value(10, 'm');
+      }
+    }

@@ -292,7 +292,7 @@ h1.pass.exp{color:var(--del)}
 <script>
 'use strict';
 const KEY = 'edzesnaplo.v1';
-const APPVER = '2026-12-23 21:38 UTC';
+const APPVER = '2026-12-24 10:41 UTC';
 const LB = 2.20462;
 const YT = (id) => 'https://www.youtube.com/shorts/' + id;
 
@@ -746,13 +746,13 @@ function retryCloud() {
 window.addEventListener('online', () => { if (syncBad) retryCloud(); });
 // naplóbejegyzés feltöltése (az `edited` időbélyeg dönti el betöltéskor, melyik példány az újabb)
 function pushSess(x, keepStamp) {
-  if (!keepStamp) x.edited = Date.now();
+  if (!keepStamp) { x.edited = Date.now(); save(false); }
   if (!Gym.cloud) return;
   track(Gym.cloud.addSession(clone(x)), () => failedSess.add(x.id)).then(() => { if (!failedSess.has(x.id)) syncOk(); });
 }
 // törlés: a törölt azonosító megmarad, amíg a felhőből ki nem törlődött (különben visszajönne)
 function delSess(id) {
-  S.dels = (S.dels || []).filter((z) => z !== id).concat(id);
+  S.dels = (S.dels || []).filter((z) => z !== id).concat(id); save(false);
   if (!Gym.cloud) return;
   track(Gym.cloud.delSession(id).then(() => { S.dels = (S.dels || []).filter((z) => z !== id); save(false); }));
 }
@@ -770,7 +770,7 @@ function flushCloud() { if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer =
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushCloud(); });
 window.addEventListener('pagehide', flushCloud);
 function save(sync = true) {
-  S.at = Date.now();
+  if (sync) S.at = Date.now(); // csak valódi adatváltozás számít újabbnak (fülváltás, kilépés nem)
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
   if (sync) pushCloud();
 }
@@ -780,6 +780,8 @@ Gym.attach = async (api, uid) => {
   try { localStorage.setItem(KEY + '.bak', JSON.stringify({ t: Date.now(), S })); } catch (e) {} // biztonsági másolat a felülírás előtt
   const d = await api.getDoc();
   const cs = await api.listSessions();
+  loc = S.cur || {}; // a betöltés közben kipipált sorozatok is számítanak
+  const own = S.owner === uid; // csak az ehhez a fiókhoz tartozó helyi terv írhatja felül a felhőset
   let merged = cs;
   if (!S.owner || S.owner === uid) {
     // naplóbejegyzések: id szerint összefésülve; az újabb (`edited`) példány nyer, a helyi törlések is érvényesek
@@ -794,7 +796,7 @@ Gym.attach = async (api, uid) => {
   } else {
     S = fresh(); loc = {}; locAt = 0;
   }
-  const localNewer = locAt > ((d && d.at) || 0); // a helyi állapot újabb, mint a felhős (pl. nem ment fel)
+  const localNewer = own && locAt > ((d && d.at) || 0); // a helyi állapot újabb, mint a felhős (pl. nem ment fel)
   if (d && d.plan && d.plan.days) {
     if (localNewer && S.plan && S.plan.days) {
       S.cur = loc; // a helyi terv, beállítások és folyamatban lévő edzés újabbak: megmaradnak, és felkerülnek a felhőbe
@@ -812,6 +814,8 @@ Gym.attach = async (api, uid) => {
     }
   }
   S.sessions = merged.sort((a, b) => b.date - a.date);
+  // a már naplózott edzés ne jelenjen meg újra folyamatban lévőként
+  for (const [id, c] of Object.entries(S.cur)) if (c && c.t0 && S.sessions.some((x) => x.day === id && x.t0 === c.t0)) delete S.cur[id];
   S.owner = uid;
   for (const s of S.sessions) if (fixPlusLeak(s)) api.addSession(clone(s)).catch(console.warn);
   fixCurLeak();
@@ -1047,9 +1051,9 @@ $('editdlg').addEventListener('click', (e) => {
     }
     if (bw && ss.t0) { const k = estKcal(ss, bw); if (k != null) { ss.kcal = k; ss.kcalNet = Math.max(0, k - restBurn(ss.t0, ss.date, bw, ss.pz)); } }
     if (bw) for (const t of touched) if (t.t0) { const k = estKcal(t, bw); if (k != null) { t.kcal = k; t.kcalNet = Math.max(0, k - restBurn(t.t0, t.date, bw, t.pz)); } }
-    if (!ss.items.length) { S.sessions = S.sessions.filter((x) => x.id !== ss.id); if (Gym.cloud) delSess(ss.id); }
+    if (!ss.items.length) { S.sessions = S.sessions.filter((x) => x.id !== ss.id); delSess(ss.id); }
     S.sessions.sort((a, b) => b.date - a.date);
-    save(); if (Gym.cloud) { if (ss.items.length) pushSess(ss); for (const t of touched) pushSess(t); }
+    save(); if (ss.items.length) pushSess(ss); for (const t of touched) pushSess(t);
     $('editdlg').close(); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); toast('Napló javítva');
   }
 });
@@ -1102,7 +1106,7 @@ function setSuggest(day, ex, s) {
     const stepKg = u === 'lb' ? 5 / LB : sugStep(s.w), nw = s.w + stepKg;
     const wtxt = (kg) => toU(kg, u) + ' ' + u;
     if (!left) {
-      if (done.length >= 2 && done.every((x) => (x.r || 0) >= hi)) return '🎯 Mind elérte a ' + hi + ' ismétlést – legközelebb próbáld: ' + wtxt(nw) + '.';
+      const same = done.filter((x) => x.w === s.w); if (same.length >= 2 && s.w === Math.max(...done.map((x) => x.w || 0)) && same.every((x) => (x.r || 0) >= hi)) return '🎯 Mind elérte a ' + hi + ' ismétlést – legközelebb próbáld: ' + wtxt(nw) + '.';
       if (s.r < lo) return 'Az utolsó csak ' + s.r + ' ism. – legközelebb maradj ' + wtxt(s.w) + '-nál.';
       return 'Legközelebb is ' + wtxt(s.w) + ', a cél: mind ' + hi + ' ism.';
     }
@@ -1118,18 +1122,26 @@ function exAdvice(day, ex) {
     const t = setSuggest(day, ex, dn[dn.length - 1]);
     return t ? { st: dn.length + '/' + work.length + ' kész', t } : null;
   }
-  const lo = lastOf(ex.alt || ex.id) || lastOf(ex.id); if (!lo) return null;
+  const lo = lastOf(ex.id); if (!lo) return null;
   const [rl, hi] = range(ex.reps); const ws = lo.it.sets.filter((z) => !z.wu && z.r); if (!ws.length || !hi) return null;
   const u = exU(ex), when = fmtDate(lo.s.date);
   if (ex.assist) return null;
   const rs = ws.map((z) => z.r).join(', ');
   if (isBW(ex)) return { st: 'legutóbb ' + when, t: 'Legutóbb ' + rs + ' ism. – ' + (ws.every((z) => z.r >= hi) ? 'ma próbálj eggyel többet.' : 'ma a cél ugyanennyi vagy +1.') };
-  const w = Math.max(...ws.map((z) => z.w || 0)); if (!w) return null;
-  const nw = w + (u === 'lb' ? 5 / LB : sugStep(w)), wt = (kg) => toU(kg, u) + ' ' + u;
-  const prev = 'Legutóbb ' + wt(w) + ' × ' + rs + '. ';
-  if (ws.length >= 2 && ws.every((z) => z.r >= hi)) return { st: 'emelj', t: prev + 'Mind elérte a ' + hi + '-t → mai cél: ' + wt(nw) + '.' };
-  if (ws.some((z) => z.r < rl)) return { st: 'tartsd', t: prev + 'Cél alatt volt → maradj ' + wt(w) + '-nál, ' + rl + '–' + hi + ' ism.' };
-  return { st: 'tartsd', t: prev + 'Maradj ' + wt(w) + '-nál, a cél mind ' + hi + ' ism.' };
+  // pluszsúlyosnál csak a plusz számít (a naplóban a súly = testsúly + plusz)
+  const kg = (z) => (ex.plus ? (z.p != null ? z.p : 0) : z.w || 0), sg = ex.plus ? '+' : '';
+  const w = Math.max(...ws.map(kg)), wt = (v) => sg + toU(v, u) + ' ' + u;
+  if (!w) {
+    if (!ex.plus) return null;
+    return { st: 'legutóbb ' + when, t: 'Legutóbb plusz súly nélkül ' + rs + ' ism. – ' + (ws.length >= 2 && ws.every((z) => z.r >= hi) ? 'ma próbálj plusz súlyt: ' + wt(u === 'lb' ? 5 / LB : 2.5) + '.' : 'a cél mind ' + hi + ' ism.') };
+  }
+  // csak a legnagyobb súllyal végzett sorozatok döntenek; a könnyebb felvezetők nem
+  const top = ws.filter((z) => kg(z) === w), mixed = top.length < ws.length;
+  const nw = w + (u === 'lb' ? 5 / LB : ex.plus ? Math.max(2.5, sugStep(w)) : sugStep(w));
+  const prev = 'Legutóbb ' + (mixed ? ws.map((z) => sg + toU(kg(z), u) + '×' + z.r).join(', ') + ' (' + u + '). ' : wt(w) + ' × ' + rs + '. ');
+  if (top.length >= 2 && top.every((z) => z.r >= hi)) return { st: 'emelj', t: prev + 'Mind elérte a ' + hi + '-t → mai cél: ' + wt(nw) + '.' };
+  if (top.some((z) => z.r < rl)) return { st: 'tartsd', t: prev + 'Cél alatt volt → maradj ' + wt(w) + '-nál, ' + rl + '–' + hi + ' ism.' };
+  return { st: 'tartsd', t: prev + 'Maradj ' + wt(w) + '-nál, a cél ' + (mixed ? 'ezzel a súllyal ' : 'mind ') + hi + ' ism.' };
 }
 // ---------- farizom-fejlesztés elemzés: mi hiányzik a heti tervből ----------
 const GLUTE_PAT = [
@@ -1214,9 +1226,13 @@ function coachContext(day) {
   L.push('Mai edzésnap: ' + day.name + (day.sub ? ' (' + day.sub + ')' : ''));
   for (const ex of dayEx(day)) {
     if (isSkip(day, ex)) continue;
-    const eu = exU(ex), fm = (z) => (isBW(ex) ? '' : toU(z.w, eu) + ' ' + eu + ' × ') + (z.r || '?') + (z.wu ? ' (bemelegítő)' : '');
-    const today = setRows(day, ex).filter((z) => z.d).map(fm);
-    const lo = lastOf(ex.alt || ex.id) || lastOf(ex.id);
+    const eu = exU(ex), kg = (v) => toU(v || 0, eu) + ' ' + eu;
+    // napló: pluszsúlyosnál z.p, rásegítettnél z.a; a mai sorokban mindkettő a z.w mezőben van
+    const fmt = (z, t, v) => (t === 'bw' ? '' : t === 'plus' ? (v ? 'testsúly +' + kg(v) : 'testsúly') + ' × ' : t === 'assist' ? kg(v) + ' rásegítéssel × ' : kg(v) + ' × ') + (z.r || '?') + (z.wu ? ' (bemelegítő)' : '');
+    const typ = ex.plus ? 'plus' : ex.assist ? 'assist' : isBW(ex) ? 'bw' : 'w';
+    const fm = (z) => { const it = lo.it, t = it.plus ? 'plus' : it.assist ? 'assist' : it.bw ? 'bw' : 'w'; return fmt(z, t, t === 'plus' ? z.p : t === 'assist' ? z.a : z.w); };
+    const today = setRows(day, ex).filter((z) => z.d).map((z) => fmt(z, typ, z.w));
+    const lo = lastOf(ex.id);
     L.push('- ' + ex.name + ' (terv: ' + ex.sets + '×' + ex.reps + ')' + (lo ? '; legutóbb ' + fmtDate(lo.s.date) + ': ' + lo.it.sets.map(fm).join(', ') : '') + (today.length ? '; MA: ' + today.join(', ') : ''));
   }
   return L.join('\n');
@@ -1235,21 +1251,21 @@ function openCoach(day) {
     <div class="row" style="margin-top:8px"><button class="btn s" id="chatclr">Új beszélgetés</button><span class="grow"></span><button class="btn s" onclick="this.closest('dialog').close()">Bezár</button></div>`;
   const send = async () => {
     const q = $('chatq').value.trim(); if (!q || chatBusy) return;
-    $('chatq').value = ''; chatHist.push({ role: 'user', text: q }); chatBusy = true; renderChat();
-    chatHist.push({ role: 'model', text: '…' }); renderChat();
+    $('chatq').value = ''; const hist = chatHist, qm = { role: 'user', text: q }, am = { role: 'model', text: '…' };
+    hist.push(qm, am); chatBusy = true; renderChat();
     try {
-      const key = gemKey(); const body = JSON.stringify({ systemInstruction: { parts: [{ text: COACH_SYS + '\n\nNAPLÓ:\n' + coachContext(day) }] }, contents: chatHist.slice(0, -1).map((m) => ({ role: m.role, parts: [{ text: m.text }] })), generationConfig: { temperature: 0.5, maxOutputTokens: 2000 } });
+      const key = gemKey(); const body = JSON.stringify({ systemInstruction: { parts: [{ text: COACH_SYS + '\n\nNAPLÓ:\n' + coachContext(day) }] }, contents: hist.slice(0, -1).filter((m) => !m.err).map((m) => ({ role: m.role, parts: [{ text: m.text }] })), generationConfig: { temperature: 0.5, maxOutputTokens: 2000 } });
       const gen = (m) => gfetch(GEM + 'models/' + m + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body }, 40000);
       let model = await gemModel(key), r = await gen(model);
       if (r.status === 404) { model = await gemModel(key, true); r = await gen(model); }
       if (!r.ok) throw await gerr(r, 'válasz (' + model + ')');
       const j = await r.json(), t = ((j.candidates || [])[0] || {}).content;
-      chatHist[chatHist.length - 1].text = (t && t.parts ? t.parts.map((x) => x.text || '').join('') : '') || 'Nem jött válasz (a szűrő blokkolhatta). Fogalmazd át a kérdést.';
-    } catch (err) { chatHist[chatHist.length - 1].text = '⚠ ' + String(err.message || err); $('chatq') && ($('chatq').value = q); }
-    chatBusy = false; renderChat();
+      am.text = (t && t.parts ? t.parts.map((x) => x.text || '').join('') : '') || 'Nem jött válasz (a szűrő blokkolhatta). Fogalmazd át a kérdést.';
+    } catch (err) { am.text = '⚠ ' + String(err.message || err); am.err = qm.err = 1; if (hist === chatHist && $('chatq') && !$('chatq').value) $('chatq').value = q; }
+    if (hist === chatHist) { chatBusy = false; renderChat(); } // közben új beszélgetés indult: a régi válasz elmarad
   };
   $('chatsend').onclick = send; $('chatq').onkeydown = (e) => { if (e.key === 'Enter') send(); };
-  $('chatclr').onclick = () => { chatHist = []; renderChat(); };
+  $('chatclr').onclick = () => { chatHist = []; chatBusy = false; renderChat(); };
   renderChat(); $('chatdlg').showModal();
 }
 function startRest(sec) {
@@ -1264,14 +1280,14 @@ function tickRest() {
     clearInterval(restTick);
     $('rest-t').textContent = 'Mehet!'; $('rest-l').textContent = 'Kész a pihenő' + restKcal(); $('rest-p').innerHTML = paceTxt(); $('rest-ring').style.strokeDashoffset = 0; $('rest').classList.add('end');
     if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
-    beep();
+    beep(); restEnd = 0; // egyszer jelez; újranyitáskor már nem
     setTimeout(() => { if (restEnd <= Date.now()) $('rest').hidden = true; }, 4000);
     return;
   }
   $('rest-t').textContent = mmss(Math.ceil(left));
   $('rest-l').textContent = 'Pihenő' + restKcal(); $('rest-p').innerHTML = paceTxt(); $('rest-ring').style.strokeDashoffset = (150.8 * (1 - left / restLen)).toFixed(1);
 }
-$('rest-plus').onclick = () => { restEnd += 15000; restLen += 15; if ($('rest').classList.contains('end')) startRest(15); };
+$('rest-plus').onclick = () => { if ($('rest').classList.contains('end')) { startRest(15); return; } restEnd += 15000; restLen += 15; };
 $('rest-x').onclick = () => { clearInterval(restTick); restEnd = 0; $('rest').hidden = true; $('rest-s').textContent = ''; };
 
 // képernyő ébren tartása edzés közben
@@ -1348,8 +1364,9 @@ function incFor(ex, w) {
 }
 function finishDay(day) {
   const c = S.cur[day.id];
-  const items = [];
+  const items = [], seenEx = new Set();
   if (c) for (const ex of dayEx(day)) {
+    if (seenEx.has(ex.id)) continue; seenEx.add(ex.id);
     const all = (c.sets[ex.id] || []).filter((s) => s && s.d).map((s) => Object.assign(s.wu ? { w: s.w, r: s.r, wu: 1 } : { w: s.w, r: s.r }, s.t ? { t: s.t } : {}));
     if (!all.length) continue;
     if (ex.assist) for (const z of all) { z.a = z.w || 0; z.w = S.settings.bw ? Math.max(0, S.settings.bw - z.a) : null; }
@@ -1360,7 +1377,7 @@ function finishDay(day) {
     if ((c.feel || {})[ex.id] === 'hard') { ex.up = false; continue; } // nehéz volt: marad a súly
     const sets = all.filter((s) => !s.wu);
     if (!sets.length) continue;
-    const target = (c.sets[ex.id] || []).filter((s) => s && !s.wu).length || ex.sets;
+    const target = (c.was && c.was[ex.id] ? 0 : (c.sets[ex.id] || []).filter((s) => s && !s.wu).length) || ex.sets;
     const [, max] = range(ex.reps);
     if (isBW(ex)) { ex.up = sets.length >= target && sets.every((s) => (s.r || 0) >= max); continue; }
     if (ex.plus) { // plusz súly: a legnagyobb, amivel megvolt a tartomány alja; ha túl könnyű volt, emelés
@@ -1388,7 +1405,7 @@ function finishDay(day) {
     const lastW = okW.length ? Math.max(...okW) : common;
     const sameW = lastW === ex.w;
     if (!sameW && lastW != null) { ex.w = lastW; ex.up = false; }
-    else ex.up = sets.length >= target && sets.every((s) => (s.r || 0) >= max) && ex.w != null;
+    else ex.up = sets.length >= target && sets.every((s) => (s.r || 0) >= max) && ex.w != null && (target < 2 || sets.filter((z) => z.w === lastW).length >= 2);
     // túl könnyű volt: ezzel a súllyal a sorozatok legalább fele a tartomány teteje + 2 fölött ment -> emelés
     const atW = sets.filter((z) => z.w === lastW);
     if (lastW != null && max && atW.length && atW.filter((z) => (z.r || 0) >= max + 2).length * 2 >= atW.length) {
@@ -1404,7 +1421,7 @@ function finishDay(day) {
   S.sessions.unshift(sess);
   const moved = S.settings.autoOrder !== false && learnOrder(day);
   delete S.cur[day.id];
-  if (Gym.cloud) pushSess(sess);
+  pushSess(sess);
   save(); keepAwake(false);
   render();
   celebrate(sess);
@@ -1471,12 +1488,12 @@ const ALT = [
     { name: 'Fekvő combhajlítás', q: 'lying leg curl machine', k: 0.9 } ] }
 ];
 const slug = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-function altsFor(ex) {
+function altsFor(ex, busy) {
   const g = ALT.find((a) => a.re.test(ex.name + ' ' + (ex.q || '')));
   const own = (ex.alts || []).map((a) => Object.assign({ own: 1 }, a));
   const gen = g ? g.alts.filter((a) => !own.some((o) => o.name === a.name)) : [];
   if (!own.length && !gen.length) return [];
-  return own.concat(gen).filter((a) => a.name !== ex.name).slice(0, 4).map((a) => {
+  return own.concat(gen).filter((a) => a.name !== ex.name && !(busy && busy.has('alt:' + slug(a.name)))).slice(0, 4).map((a) => {
     const id = 'alt:' + slug(a.name), prev = lastOf(id);
     const lastW = prev ? (prev.it.sets.filter((z) => !z.wu).pop() || {}).w : null;
     const w = a.bw ? null : (lastW != null ? lastW : a.w != null ? a.w : (ex.w != null ? Math.max(1, Math.round(ex.w * (a.k || 1) * 2) / 2) : 5));
@@ -1485,8 +1502,18 @@ function altsFor(ex) {
 }
 // a mai edzésben ténylegesen végzett gyakorlatok (cserékkel)
 function dayEx(day) {
-  const c = S.cur[day.id], sw = c && c.swap;
-  return day.ex.map((ex) => (sw && sw[ex.id]) || ex);
+  const c = S.cur[day.id], sw = (c && c.swap) || {}, was = (c && c.was) || {};
+  // csere előtt már elvégzett sorozatok: az a gyakorlat is a mai edzés része marad
+  return day.ex.flatMap((ex) => {
+    const cur = sw[ex.id] || ex;
+    return (was[ex.id] || []).filter((x) => x.id !== cur.id && (c.sets[x.id] || []).some((z) => z && z.d)).map((x) => (x.id === ex.id ? ex : x)).concat(cur);
+  });
+}
+// a nap többi gyakorlatánál már használt cserék (ugyanaz a gép ne kerüljön be kétszer)
+function busyAlts(day, orig) {
+  const c = S.cur[day.id] || {}, out = new Set();
+  for (const ex of day.ex) if (ex.id !== orig.id) { const a = (c.swap || {})[ex.id]; if (a) out.add(a.id); for (const x of (c.was || {})[ex.id] || []) out.add(x.id); }
+  return out;
 }
 // felső státuszsor: mikor frissült az app utoljára (a build ideje, helyi idő szerint)
 (function () {
@@ -1501,7 +1528,7 @@ function dayEx(day) {
 let swapCtx = null;
 function openSwap(day, ex) {
   const orig = ex.alt ? day.ex.find((x) => x.id === ex.alt) : ex;
-  const list = altsFor(orig);
+  const list = altsFor(orig, busyAlts(day, orig));
   swapCtx = { day, orig, list };
   $('swapdlg').innerHTML = `<b>Foglalt a gép? – ${esc(orig.name)}</b><p class="meta">Válassz helyette egy hasonló gyakorlatot. Csak a mai edzésre cseréli, a terv nem változik.</p>
     <div class="f">${list.map((a, i) => `<button class="btn" data-sw="${i}" style="text-align:left">${esc(a.name)}<br><span class="meta">${a.w == null ? 'testsúly' : esc(fmtW(a))}</span></button>`).join('') || '<p class="meta">Ehhez a gyakorlathoz nincs javaslat.</p>'}
@@ -1514,7 +1541,23 @@ function doSwap(v) {
   if (v === 'x') return;
   const c = S.cur[day.id] || (S.cur[day.id] = { sets: {} });
   c.swap = c.swap || {};
-  if (v === 'back') delete c.swap[orig.id]; else c.swap[orig.id] = list[+v];
+  const from = c.swap[orig.id] || orig, to = v === 'back' ? orig : list[+v];
+  if (from.id !== to.id) {
+    const has = (id) => (c.sets[id] || []).some((z) => z && z.d);
+    if (has(from.id) || has(to.id)) {
+      // az elvégzett sorozatok megmaradnak, a hátralévők átkerülnek az új gyakorlathoz
+      const rows = setRows(day, from), left = Math.max(1, rows.filter((z) => !z.wu && !z.d).length);
+      c.fixed = c.fixed || {}; c.was = c.was || {};
+      if (has(from.id)) {
+        c.sets[from.id] = rows.filter((z) => z.d); c.fixed[from.id] = 1;
+        const w = c.was[orig.id] || (c.was[orig.id] = []);
+        if (!w.some((x) => x.id === from.id)) w.push(from.id === orig.id ? { id: orig.id } : from);
+      }
+      c.sets[to.id] = (c.sets[to.id] || []).filter((z) => z && z.d).concat(Array.from({ length: left }, () => ({ d: 0, w: workW(to), r: null })));
+      c.fixed[to.id] = 1;
+    }
+    if (v === 'back') delete c.swap[orig.id]; else c.swap[orig.id] = to;
+  }
   save(); render(); toast(v === 'back' ? 'Visszaállítva' : 'Csere: ' + list[+v].name);
 }
 
@@ -1566,14 +1609,15 @@ function suggestDay() {
 
 // ---------- heti áttekintés ----------
 const weekStart = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+const addDays = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); }; // naptári nap, óraátállításkor is jó
 function weekCard(X) {
-  const goal = S.settings.goal || 3, W = 7 * 86400000, now = weekStart(Date.now());
+  const goal = S.settings.goal || 3, now = weekStart(Date.now());
   const cnt = {}; const daysOn = new Set();
   let wk = 0, wkn = 0;
   for (const s of X.sessions) { const w = weekStart(s.date); cnt[w] = (cnt[w] || 0) + 1; if (w === now) { wk += kcalOf(s, !X.ro) || 0; wkn += netOf(s, !X.ro) || 0; } const d = new Date(s.date); d.setHours(0, 0, 0, 0); daysOn.add(d.getTime()); }
-  let streak = 0; for (let w = now - ((cnt[now] || 0) >= goal ? 0 : W); (cnt[w] || 0) >= goal; w -= W) streak++;
-  const weeks = []; for (let k = 7; k >= 0; k--) weeks.push(now - k * W);
-  const grid = weeks.map((w) => `<div class="wk${(cnt[w] || 0) >= goal ? ' met' : ''}"><span>${new Date(w).toLocaleDateString('hu-HU', { month: 'numeric', day: 'numeric' })}</span>${[0, 1, 2, 3, 4, 5, 6].map((i) => `<i class="${daysOn.has(w + i * 86400000) ? 'on' : ''}${w + i * 86400000 > Date.now() ? ' fut' : ''}"></i>`).join('')}</div>`).join('');
+  let streak = 0; for (let w = (cnt[now] || 0) >= goal ? now : addDays(now, -7); (cnt[w] || 0) >= goal; w = addDays(w, -7)) streak++;
+  const weeks = []; for (let k = 7; k >= 0; k--) weeks.push(addDays(now, -7 * k));
+  const grid = weeks.map((w) => `<div class="wk${(cnt[w] || 0) >= goal ? ' met' : ''}"><span>${new Date(w).toLocaleDateString('hu-HU', { month: 'numeric', day: 'numeric' })}</span>${[0, 1, 2, 3, 4, 5, 6].map((i) => `<i class="${daysOn.has(addDays(w, i)) ? 'on' : ''}${addDays(w, i) > Date.now() ? ' fut' : ''}"></i>`).join('')}</div>`).join('');
   return `<div class="card weeks"><div class="row"><div class="grow"><b>Ezen a héten: ${cnt[now] || 0}/${goal} edzés${wk ? ' · ' + kcalTxt(wk, wkn || null) : ''}</b><div class="meta">${streak ? '🔥 ' + streak + ' hete egyhuzamban teljesítve' : 'Heti cél: ' + goal + ' edzés'}</div></div></div>
     <div class="wgrid"><div class="wk h"><span></span>${['H', 'K', 'Sz', 'Cs', 'P', 'Sz', 'V'].map((x) => `<b>${x}</b>`).join('')}</div>${grid}</div></div>`;
 }
@@ -1620,9 +1664,14 @@ $('viddlg').addEventListener('close', () => { $('vidframe').src = 'about:blank';
 
 // ---------- megjelenítés ----------
 // hányszor voltunk a mostani bérlettel (a kezdő naptól a lejárat napjáig, napokra számolva)
+const ymd = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+// lejárat előtt hosszabbított bérlet: passNext = az új időszak első napja; addig a régi időszak számol
+const passStart = () => { const n = S.settings.passNext; return n && n <= ymd(new Date()) ? n : S.settings.passFrom; };
 function passVisits() {
-  const f = S.settings.passFrom; if (!f || !S.settings.pass) return null;
-  const [y, m, d] = f.split('-').map(Number), [y2, m2, d2] = S.settings.pass.split('-').map(Number);
+  const f = passStart(); if (!f || !S.settings.pass) return null;
+  let last = S.settings.pass; const nx = S.settings.passNext;
+  if (nx && nx > ymd(new Date())) { const [a1, b1, c1] = nx.split('-').map(Number); last = ymd(new Date(a1, b1 - 1, c1 - 1)); }
+  const [y, m, d] = f.split('-').map(Number), [y2, m2, d2] = last.split('-').map(Number);
   const a = new Date(y, m - 1, d).getTime(), z = new Date(y2, m2 - 1, d2 + 1).getTime();
   const days = new Set(S.sessions.filter((x) => !x.demo && x.date >= a && x.date < z).map((x) => new Date(x.date).toDateString()));
   const price = +S.settings.passPrice || 0;
@@ -1755,11 +1804,11 @@ $('restgrid').addEventListener('click', (e) => { const b = e.target.closest('[da
 $('restok').onclick = () => { if ($('restcustom').value !== '') setRest(+$('restcustom').value); };
 $('restx').onclick = () => $('restdlg').close();
 $('done').addEventListener('change', (e) => {
-  if (e.target.id === 'donenote') { const ss = S.sessions[0]; if (ss) { ss.note = e.target.value.trim(); save(); if (Gym.cloud) pushSess(ss); } return; }
+  if (e.target.id === 'donenote') { const ss = S.sessions[0]; if (ss) { ss.note = e.target.value.trim(); save(); pushSess(ss); } return; }
   if (e.target.id !== 'donebw') return;
   const kg = +e.target.value; if (!kg) return;
   setBW(kg);
-  for (const x of S.sessions) if (x.kcal == null) { const k = estKcal(x, kg); if (k != null) { x.kcal = k; x.kcalNet = Math.max(0, k - restBurn(x.t0, x.date, kg, x.pz)); if (Gym.cloud) pushSess(x); } }
+  for (const x of S.sessions) if (x.kcal == null) { const k = estKcal(x, kg); if (k != null) { x.kcal = k; x.kcalNet = Math.max(0, k - restBurn(x.t0, x.date, kg, x.pz)); pushSess(x); } }
   save(); $('donekcal').textContent = '~' + (S.sessions[0].kcal ?? '?'); if (S.sessions[0].kcalNet != null) $('donenet').textContent = '(nettó ~' + S.sessions[0].kcalNet + ')'; const box = e.target.closest('.f'); e.target.id = ''; if (box) setTimeout(() => box.isConnected && box.remove(), 0);
 });
 $('swapdlg').addEventListener('click', (e) => { const b = e.target.closest('[data-sw]'); if (b) doSwap(b.dataset.sw); });
@@ -1783,7 +1832,7 @@ function genDemo() {
     });
     const sess = { id: 'demo-' + newId(), demo: true, date: date + dur, t0: date, day: day.id, dayName: day.name, items };
     S.sessions.push(sess);
-    if (Gym.cloud) pushSess(sess);
+    pushSess(sess);
   }
   S.sessions.sort((a, b) => b.date - a.date);
   return N;
@@ -1791,11 +1840,13 @@ function genDemo() {
 
 // ---------- admin: a többiek edzései ----------
 let ADM = null;
+// más felhasználó adata nem megbízható: a szövegekből a HTML-jelek kikerülnek, mielőtt megjelenítjük
+const scrub = (o) => typeof o === 'string' ? o.replace(/[<>"'`]/g, '') : Array.isArray(o) ? o.map(scrub) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, scrub(v)])) : o;
 async function loadAdm() {
   const a = ADM;
   try {
     const [sessions, doc] = await Promise.all([Gym.cloud.adminSessions(a.uid), Gym.cloud.adminDoc(a.uid)]);
-    a.data = { sessions: sessions.sort((x, y) => y.date - x.date), plan: (doc && doc.plan) || { days: [] }, ro: true };
+    a.data = { sessions: scrub(sessions).sort((x, y) => y.date - x.date), plan: scrub((doc && doc.plan) || { days: [] }), ro: true };
   } catch (e) { a.err = (e && (e.code || e.message)) || 'hiba'; }
   if (ADM === a) render();
 }
@@ -1954,7 +2005,7 @@ $('editdlg').addEventListener('click', (e) => {
   const ns = { id: newId(), date: now, t0: now - mins * 60000, day: day.id, dayName: day.name, note: 'Utólag, emlékezetből beillesztett edzés (az eredeti elveszett).', items };
   const bw = S.settings.bw; if (bw) { const k = estKcal(ns, bw); if (k != null) { ns.kcal = k; ns.kcalNet = Math.max(0, k - restBurn(ns.t0, ns.date, bw)); } }
   S.sessions.unshift(ns); S.sessions.sort((x, y) => y.date - x.date); save();
-  if (Gym.cloud) pushSess(ns);
+  pushSess(ns);
   $('editdlg').close(); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render();
   toast('Edzés felvéve (' + items.length + ' gyakorlat)');
 });
@@ -2097,10 +2148,10 @@ function primOf(ex) {
   return '';
 }
 function muscleCard(X) {
-  const W = 7 * 86400000, now = weekStart(Date.now());
-  const cnt = { [now]: {}, [now - W]: {} };
+  const now = weekStart(Date.now()), pw = addDays(now, -7);
+  const cnt = { [now]: {}, [pw]: {} };
   for (const s of X.sessions) { const w = weekStart(s.date); if (!cnt[w]) continue; for (const it of s.items) { const g = muscleOf(it.name); if (g) cnt[w][g] = (cnt[w][g] || 0) + it.sets.filter((z) => !z.wu).length; } }
-  const a = cnt[now], b = cnt[now - W];
+  const a = cnt[now], b = cnt[pw];
   if (!Object.keys(a).length && !Object.keys(b).length) return '';
   const mx = Math.max(12, ...Object.values(a), ...Object.values(b));
   const rows = MG.map((g) => { const v = a[g] || 0, pv = b[g] || 0;
@@ -2202,7 +2253,7 @@ function renderSettings() {
     <div class="row"><span class="grow">Alap mértékegység<br><span class="meta">gyakorlatonként a kártyán átállítható</span></span><div class="seg"><button data-act="unit" data-u="kg" class="${unit() === 'kg' ? 'on' : ''}">kg</button><button data-act="unit" data-u="lb" class="${unit() === 'lb' ? 'on' : ''}">font</button></div></div>
     <label>Testsúly (${unit()})${S.settings.bwAt ? ', megadva: ' + new Date(S.settings.bwAt).toLocaleDateString('hu-HU') : ''}<input type="number" id="bw" step="any" min="0" inputmode="decimal" value="${S.settings.bw == null ? '' : toU(S.settings.bw)}"></label>
     <label>Bérlet érvényes eddig (a lejárat napja még jó)<input type="date" id="pass" value="${esc(S.settings.pass || '')}"></label>
-    <label>Bérlet kezdete (innen számoljuk az alkalmakat)<input type="date" id="passfrom" value="${esc(S.settings.passFrom || '')}"></label>
+    <label>Bérlet kezdete (innen számoljuk az alkalmakat)<input type="date" id="passfrom" value="${esc(passStart() || '')}"></label>
     <label>Bérlet ára (Ft, nem kötelező)<input type="number" id="passprice" min="0" step="100" inputmode="numeric" value="${S.settings.passPrice || ''}"></label>
     ${(() => { const pv = passVisits(); return pv ? `<p class="meta">🎟 Ezzel a bérlettel eddig <b>${pv.n} alkalom</b> (${esc(pv.from.replace(/-/g, '.'))}. óta)${pv.perVisit ? ' · kb. <b>' + pv.perVisit.toLocaleString('hu-HU') + ' Ft</b> / alkalom' : ''}. Csak ennek a fióknak az edzéseit számolja.</p>` : '<p class="meta">Add meg a bérlet kezdetét, és megmutatom, hányszor voltál vele.</p>'; })()}
     <div class="row"><button class="btn s" data-act="passadd" data-m="1">+1 hónap</button><button class="btn s" data-act="passadd" data-m="3">+3 hónap</button>${S.settings.pass ? '<span class="grow"></span><button class="btn s w" data-act="passdel">Nincs bérlet</button>' : ''}</div>
@@ -2298,11 +2349,12 @@ $('main').addEventListener('click', (e) => {
     case 'mvup': case 'mvdn': {
       if (!card || !day) break;
       let nb = act === 'mvup' ? card.previousElementSibling : card.nextElementSibling;
-      while (nb && !nb.dataset.ex) nb = act === 'mvup' ? nb.previousElementSibling : nb.nextElementSibling;
+      const sw = (S.cur[day.id] && S.cur[day.id].swap) || {}, was = (S.cur[day.id] && S.cur[day.id].was) || {};
+      const ix = (id) => day.ex.findIndex((x) => x.id === id || (sw[x.id] && sw[x.id].id === id) || (was[x.id] || []).some((w) => w.id === id));
+      const a1 = ix(card.dataset.ex);
+      while (nb && (!nb.dataset.ex || ix(nb.dataset.ex) === a1)) nb = act === 'mvup' ? nb.previousElementSibling : nb.nextElementSibling;
       if (!nb) break;
-      const sw = (S.cur[day.id] && S.cur[day.id].swap) || {};
-      const ix = (id) => day.ex.findIndex((x) => x.id === id || (sw[x.id] && sw[x.id].id === id));
-      const a1 = ix(card.dataset.ex), a2 = ix(nb.dataset.ex);
+      const a2 = ix(nb.dataset.ex);
       if (a1 < 0 || a2 < 0) break;
       [day.ex[a1], day.ex[a2]] = [day.ex[a2], day.ex[a1]]; save(); render(); break;
     }
@@ -2313,7 +2365,7 @@ $('main').addEventListener('click', (e) => {
     case 'coach': openCoach(day); break;
     case 'logadd': openLogAdd(b.dataset.id); break;
     case 'logdet': { const id = b.dataset.id; openDet.has(id) ? openDet.delete(id) : openDet.add(id); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); } break;
-    case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); if (Gym.cloud) pushSess(ss); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;
+    case 'lognote': { const ss = S.sessions.find((x) => x.id === b.dataset.id); if (!ss) break; const v = prompt('Megjegyzés ehhez az edzéshez:', ss.note || ''); if (v === null) break; ss.note = v.trim(); save(); pushSess(ss); if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); } break;
     case 'logedit': openLogEdit(b.dataset.id); break;
     case 'logimport': openImport(); break;
     case 'logrestore': {
@@ -2328,7 +2380,7 @@ $('main').addEventListener('click', (e) => {
         items: prev.items.map((it) => Object.assign(clone(it), { sets: it.sets.map((z) => { const c = Object.assign({}, z); delete c.t; return c; }) })) };
       const bw = S.settings.bw; if (bw) { const k = estKcal(ns, bw); if (k != null) { ns.kcal = k; ns.kcalNet = Math.max(0, k - restBurn(ns.t0, ns.date, bw)); } }
       S.sessions.unshift(ns); S.sessions.sort((x, y) => y.date - x.date); save();
-      if (Gym.cloud) pushSess(ns);
+      pushSess(ns);
       if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render();
       toast('Pótolt edzés felvéve: nyomd meg a ✎ gombot a javításhoz');
     } break;
@@ -2345,11 +2397,11 @@ $('main').addEventListener('click', (e) => {
       first.edited = Date.now(); delete first.kcal; delete first.kcalNet;
       const bw = S.settings.bw; if (bw && first.t0) { const k = estKcal(first, bw); if (k != null) { first.kcal = k; first.kcalNet = Math.max(0, k - restBurn(first.t0, first.date, bw, first.pz)); } }
       S.sessions = S.sessions.filter((x) => x.id !== second.id); S.sessions.sort((x, y) => y.date - x.date); save();
-      if (Gym.cloud) { pushSess(first); delSess(second.id); }
+      pushSess(first); delSess(second.id);
       if ($('loglist') && LOGX) $('loglist').innerHTML = logList(LOGX); else render(); toast('Edzések összevonva');
     } break;
     case 'gfilter': { const g = b.dataset.g; if (g === 'Mind') dayFilter.clear(); else dayFilter.has(g) ? dayFilter.delete(g) : dayFilter.add(g); render(); } break;
-    case 'logdel': if (confirm('Törlöd ezt az edzést a naplóból?')) { S.sessions = S.sessions.filter((s) => s.id !== b.dataset.id); if (Gym.cloud) delSess(b.dataset.id); save(); render(); } break;
+    case 'logdel': if (confirm('Törlöd ezt az edzést a naplóból?')) { S.sessions = S.sessions.filter((s) => s.id !== b.dataset.id); delSess(b.dataset.id); save(); render(); } break;
     case 'unit': S.settings.unit = b.dataset.u; save(); render(); break;
     case 'exunit': ex.unit = exU(ex) === 'lb' ? 'kg' : 'lb'; save(); render(); break;
     case 'dup': case 'ddown': { const d = S.plan.days, j = act === 'dup' ? i - 1 : i + 1; [d[i], d[j]] = [d[j], d[i]]; save(); render(); break; }
@@ -2363,16 +2415,19 @@ $('main').addEventListener('click', (e) => {
     case 'reset': { const k = $('tplsel').value; if (confirm(`Betöltöd: ${PLANS[k].name}? A mostani terved lecserélődik. A napló megmarad, és az azonos nevű gyakorlatok a legutóbbi súlyodat és az előzményeidet viszik tovább.`)) { S.plan = adoptPlan(clone(PLANS[k].plan), S.plan); S.cur = {}; S.tab = S.lastDay = S.plan.days[0].id; save(); render(); window.scrollTo(0, 0); toast('Terv betöltve'); } break; }
     case 'admuser': ADM = { uid: b.dataset.uid, view: 'log', data: null }; render(); loadAdm(); break;
     case 'demo': { const n = genDemo(); save(); render(); toast(n + ' teszt edzés hozzáadva'); break; }
-    case 'demodel': { const del = S.sessions.filter((x) => x.demo); S.sessions = S.sessions.filter((x) => !x.demo); if (Gym.cloud) for (const x of del) delSess(x.id); save(); render(); toast('Teszt edzések törölve'); break; }
+    case 'demodel': { const del = S.sessions.filter((x) => x.demo); S.sessions = S.sessions.filter((x) => !x.demo); for (const x of del) delSess(x.id); save(); render(); toast('Teszt edzések törölve'); break; }
     case 'hardreload': (async () => { try { const rs = await navigator.serviceWorker.getRegistrations(); for (const r of rs) await r.update(); const ks = await caches.keys(); for (const k of ks) await caches.delete(k); } catch (x) {} location.reload(); })(); break;
     case 'passadd': {
       // hosszabbítás a mostani lejárattól (ha már lejárt, mától)
-      const pi = passInfo(), base = pi && pi.n >= 0 ? pi.end : new Date(); const d = new Date(base); d.setMonth(d.getMonth() + +b.dataset.m);
-      if (!pi || pi.n < 0) { const t0 = new Date(); S.settings.passFrom = t0.getFullYear() + '-' + String(t0.getMonth() + 1).padStart(2, '0') + '-' + String(t0.getDate()).padStart(2, '0'); } // új bérlet: a számolás mától indul
-      S.settings.pass = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      const pi = passInfo(), live = !!pi && pi.n >= 0, base = live ? pi.end : new Date(), today = ymd(new Date());
+      const d = new Date(base.getFullYear(), base.getMonth() + +b.dataset.m, 1); // rövidebb hónapnál a hónap utolsó napja
+      d.setDate(Math.min(base.getDate(), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+      if (!live) { S.settings.passFrom = today; S.settings.passNext = ''; } // új bérlet: a számolás mától indul
+      else if (!(S.settings.passNext > today)) { S.settings.passFrom = passStart() || ''; S.settings.passNext = ymd(new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1)); }
+      S.settings.pass = ymd(d);
       save(); render(); toast('Bérlet érvényes: ' + S.settings.pass.replace(/-/g, '.') + '.'); break;
     }
-    case 'passdel': S.settings.pass = ''; save(); render(); break;
+    case 'passdel': S.settings.pass = ''; S.settings.passNext = ''; save(); render(); break;
     case 'admback': ADM = null; render(); break;
     case 'admview': ADM.view = b.dataset.v; render(); break;
   }
@@ -2381,8 +2436,8 @@ $('main').addEventListener('change', (e) => {
   const t = e.target;
   if (t.classList.contains('nt')) { const card = t.closest('[data-ex]'), day = S.plan.days.find((d) => d.id === S.tab); if (card && day) { const c = S.cur[day.id] || (S.cur[day.id] = { sets: {} }); c.notes = c.notes || {}; c.notes[card.dataset.ex] = t.value.trim(); save(); } return; }
   if (t.id === 'chartsel') { chartEx = t.value; render(); return; }
-  if (t.id === 'pass') { S.settings.pass = t.value || ''; save(); render(); return; }
-  if (t.id === 'passfrom') { S.settings.passFrom = t.value || ''; save(); render(); return; }
+  if (t.id === 'pass') { S.settings.pass = t.value || ''; if (S.settings.passNext > S.settings.pass) S.settings.passNext = ''; save(); render(); return; }
+  if (t.id === 'passfrom') { S.settings.passFrom = t.value || ''; S.settings.passNext = ''; save(); render(); return; }
   if (t.id === 'passprice') { S.settings.passPrice = Math.max(0, +t.value || 0); save(); render(); return; }
   if (t.id === 'donelast') { S.settings.doneLast = t.checked; save(); return; }
   if (t.id === 'soundon') { S.settings.sound = t.checked; save(); return; }
@@ -2509,7 +2564,7 @@ function openEx(day, i) {
   $('exdel').hidden = i < 0;
   $('libpick').hidden = i >= 0; delete f.dataset.q;
   if (i < 0) { $('libq').value = ''; libCat = 'Mind'; libSel = -1; fillLib(); }
-  $('exdlg').showModal();
+  $('exdlg').returnValue = ''; $('exdlg').showModal();
   if (i < 0) setTimeout(() => $('libq').focus(), 50);
 }
 // utólagos gyakorlat egy már lezárt edzéshez
@@ -2523,7 +2578,7 @@ function openLogAdd(sid) {
   $('exdlg-r').textContent = 'Ismétlés (pl. 10, vagy soronként: 10,10,8)';
   $('exdel').hidden = true; $('libpick').hidden = false; delete f.dataset.q;
   $('libq').value = ''; libCat = 'Mind'; libSel = -1; fillLib();
-  $('exdlg').showModal(); setTimeout(() => $('libq').focus(), 50);
+  $('exdlg').returnValue = ''; $('exdlg').showModal(); setTimeout(() => $('libq').focus(), 50);
 }
 function saveLogAdd(sid) {
   exCtx = null;
@@ -2535,13 +2590,14 @@ function saveLogAdd(sid) {
   let pe = null; for (const d of S.plan.days) for (const ex of d.ex) if (!pe && ex.name.toLowerCase() === name.toLowerCase()) pe = ex;
   sess.items.push({ ex: pe ? pe.id : 'x' + newId(), name, pair: f.pair.checked, side: f.side.checked, bw: w == null, u, sets, late: 1 });
   { const kg = S.settings.bw; const k = kg && sess.t0 ? estKcal(sess, kg) : null; if (k != null) { sess.kcal = k; sess.kcalNet = Math.max(0, k - restBurn(sess.t0, sess.date, kg, sess.pz)); } }
-  save(); if (Gym.cloud) pushSess(sess);
+  save(); pushSess(sess);
   render(); toast('Hozzáadva: ' + name);
 }
 $('exdlg').addEventListener('close', () => {
   if ($('exdlg').returnValue !== 'ok' || !exCtx) return;
   if (exCtx.log) return saveLogAdd(exCtx.log);
   const f = $('exform'), { day, i } = exCtx;
+  if (!f.name.value.trim()) return;
   const ex = i >= 0 ? day.ex[i] : { id: newId() };
   const oldW = ex.w;
   Object.assign(ex, {

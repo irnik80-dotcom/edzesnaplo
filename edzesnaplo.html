@@ -221,6 +221,8 @@ h1.pass.exp{color:var(--del)}
 .prs{margin:6px 0 0;padding:0;list-style:none;font-size:13px}
 .prs li{margin-top:4px}
 #done .prs{text-align:left;background:var(--soft);border-radius:16px;padding:12px 14px;margin:0 0 16px}
+.prof{margin:0 0 12px}.prof.kid{outline:3px solid #e08a2b}
+body.kidmode{box-shadow:inset 0 5px 0 #e08a2b}
 </style>
 </head>
 <body>
@@ -720,6 +722,8 @@ let chartEx = '';
 
 // ---------- felhő (az auth.js tölti fel) ----------
 const Gym = window.Gym = { cloud: null, who: null };
+const cloudOk = () => !!Gym.cloud && (!Gym.cloud.uid || Gym.cloud.uid === S.owner); // a felhőkapcsolat és a megnyitott profil ugyanaz a fiók
+const syncedAt = {}; // fiókonként: mikor volt utoljára teljes betöltés
 let cloudTimer = null;
 // felhős mentés állapota: ha nem sikerül, látszik (jelvény + üzenet), és újrapróbálja
 let syncBad = false, syncRetry = null; const failedSess = new Set();
@@ -747,13 +751,14 @@ window.addEventListener('online', () => { if (syncBad) retryCloud(); });
 // naplóbejegyzés feltöltése (az `edited` időbélyeg dönti el betöltéskor, melyik példány az újabb)
 function pushSess(x, keepStamp) {
   if (!keepStamp) { x.edited = Date.now(); save(false); }
-  if (!Gym.cloud) return;
-  track(Gym.cloud.addSession(clone(x)), () => failedSess.add(x.id)).then(() => { if (!failedSess.has(x.id)) syncOk(); });
+  if (!cloudOk()) return;
+  const u = S.owner;
+  track(Gym.cloud.addSession(clone(x)), () => { failedSess.add(x.id); syncedAt[u] = 0; }).then(() => { if (!failedSess.has(x.id)) syncOk(); });
 }
 // törlés: a törölt azonosító megmarad, amíg a felhőből ki nem törlődött (különben visszajönne)
 function delSess(id) {
   S.dels = (S.dels || []).filter((z) => z !== id).concat(id); S.gone = joinGone(S.gone, { [id]: Date.now() }); save(false);
-  if (!Gym.cloud) return;
+  if (!cloudOk()) return;
   pushCloud();
   track(Gym.cloud.delSession(id).then(() => { S.dels = (S.dels || []).filter((z) => z !== id); save(false); }));
 }
@@ -813,35 +818,36 @@ function mergeDoc(b, l, r) {
 const isGone = (x) => { const t = (S.gone || {})[x.id]; return !!t && (x.edited || 0) <= t; };
 function joinGone(a, b) { const o = Object.assign({}, a || {}); for (const k in b || {}) o[k] = Math.max(o[k] || 0, b[k]); return o; }
 // megvárja, amíg nincs nyitott ablak (és lehetőleg félig beírt szám), mielőtt a tervet a képernyő alatt kicserélné
-async function calm() {
+async function calm(on = () => true) {
   const wait = () => new Promise((r) => setTimeout(r, 300)), t = Date.now();
-  while (document.querySelector('dialog[open]')) await wait();
-  while (Date.now() - t < 20000 && document.activeElement && document.activeElement.matches('#main input,#main textarea,#main select')) await wait();
-  while (document.querySelector('dialog[open]')) await wait();
+  while (on() && document.querySelector('dialog[open]')) await wait();
+  while (on() && Date.now() - t < 20000 && document.activeElement && document.activeElement.matches('#main input,#main textarea,#main select')) await wait();
+  while (on() && document.querySelector('dialog[open]')) await wait();
 }
 let syncRun = false, syncAgain = false;
 function doPushCloud() { return syncCloud(true); }
 // write: mindenképp írjon; nélküle csak akkor ír, ha van fel nem töltött helyi változás
 async function syncCloud(write) {
-  const api = Gym.cloud; if (!api) return;
+  const api = Gym.cloud; if (!cloudOk()) return;
   if (syncRun) { if (write) syncAgain = true; return; }
   syncRun = true;
-  const uid = S.owner; let L, M, at, gone, ok = false, timer;
+  const uid = S.owner; let L, M, at, gone, ok = false, timer; const here = () => Gym.cloud === api && S.owner === uid;
   try {
     const run = api.syncDoc((d) => { // a tranzakció többször is meghívhatja
+      M = null; if (!here()) return null; // közben profilt váltottunk: ide már nem írunk
       const rem = remoteOf(d); L = clone(content(S));
       M = rem ? mergeDoc(S.base, L, rem) : L;
       for (const [id, c] of Object.entries(M.cur)) if (c && c.t0 && S.sessions.some((x) => x.day === id && x.t0 === c.t0)) delete M.cur[id];
       gone = joinGone(d && d.gone, S.gone);
       if (!write && rem && same(M, rem) && same(gone, d.gone || {})) { at = d.at || 0; return null; }
       at = Math.max(Date.now(), ((d && d.at) || 0) + 1);
-      return clone(Object.assign({}, M, { gone, at, name: (api.me || {}).name || '', email: (api.me || {}).email || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length }));
+      return clone(Object.assign({}, M, { gone, at, name: (api.kid ? d && d.name : (api.me || {}).name) || '', email: (api.kid ? d && d.email : (api.me || {}).email) || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length }));
     });
-    await track(Promise.race([run, new Promise((_, no) => { timer = setTimeout(() => no(new Error('időtúllépés')), 30000); })]).then(() => { ok = true; }));
+    await track(Promise.race([run, new Promise((_, no) => { timer = setTimeout(() => no(new Error('időtúllépés')), 30000); })]).then(() => { ok = !!M; }));
     clearTimeout(timer);
-    const mine = () => ok && Gym.cloud === api && S.owner === uid;
+    const mine = () => ok && here();
     const news = ok && (!same(L, M) || S.sessions.some((x) => gone[x.id] && (x.edited || 0) <= gone[x.id]));
-    if (news) await calm();
+    if (news) await calm(here);
     if (mine()) {
       if (news) { const n = mergeDoc(L, clone(content(S)), M); S.plan = n.plan; S.settings = n.settings; S.cur = n.cur; }
       S.base = clone(M); S.baseAt = at; S.gone = joinGone(S.gone, gone); S.at = Math.max(S.at || 0, at);
@@ -849,7 +855,7 @@ async function syncCloud(write) {
       save(false); watchPublish(); if (news) render();
     }
   } catch (e) { ok = false; syncFail(e); }
-  finally { clearTimeout(timer); syncRun = false; if (syncAgain) { syncAgain = false; if (ok) pushCloud(); } }
+  finally { clearTimeout(timer); syncRun = false; if (syncAgain) { syncAgain = false; if (ok || !here()) pushCloud(); } }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncCloud(false); }); // visszatéréskor a más készüléken történt változások átvétele
 function pushCloud() {
@@ -897,11 +903,21 @@ function takeBack(uid) {
   const have = new Set(S.sessions.map((x) => x.id)); S.sessions = S.sessions.concat(now.sessions.filter((x) => !have.has(x.id))).sort((a, b) => b.date - a.date);
   for (const [id, c] of Object.entries(now.cur || {})) if (started(c) && !started(S.cur[id])) S.cur[id] = c;
 }
-Gym.attach = async (api, uid) => {
-  Gym.uid = uid; backup(); takeBack(uid);
+let attachNo = 0;
+// o.pre: előre letöltött adatok; o.quiet: a nézet ne ugorjon a javasolt napra
+Gym.attach = async (api, uid, o = {}) => {
+  const no = ++attachNo; Gym.uid = uid; backup();
+  if (S.owner && S.owner !== uid) { // más fiók állapota van a képernyőn: félretesszük, sosem keveredik
+    if (!putAside(S.owner)) throw new Error('betelt a telefon tárhelye');
+    S = fresh();
+  }
+  takeBack(uid);
   let loc = S.cur || {}, locAt = S.at || 0;
-  const d = await api.getDoc();
-  const cs = await api.listSessions();
+  const d = o.pre ? o.pre.d : await api.getDoc();
+  const cs = o.pre ? o.pre.cs : await api.listSessions();
+  if (no === attachNo && document.querySelector('dialog[open]')) await calm(() => no === attachNo);
+  if (no !== attachNo) return; // közben másik profilra váltottunk
+  locAt = S.at || 0;
   loc = S.cur || {}; // a betöltés közben kipipált sorozatok is számítanak
   const own = S.owner === uid; // csak az ehhez a fiókhoz tartozó helyi terv írhatja felül a felhőset
   let merged = cs;
@@ -913,13 +929,10 @@ Gym.attach = async (api, uid) => {
       if (gone.has(x.id)) continue;
       const c = byId.get(x.id);
       if (!c && isGone(x)) continue; // másik készüléken törölték
-      if (!c || (x.edited || 0) > (c.edited || 0)) { track(api.addSession(clone(x)), () => failedSess.add(x.id)); byId.set(x.id, x); }
+      if (!c || (x.edited || 0) > (c.edited || 0)) { track(api.addSession(clone(x)), () => { failedSess.add(x.id); syncedAt[uid] = 0; }); byId.set(x.id, x); }
     }
     for (const id of gone) { if (byId.has(id)) { byId.delete(id); track(api.delSession(id).then(() => { S.dels = (S.dels || []).filter((z) => z !== id); save(false); })); } else S.dels = (S.dels || []).filter((z) => z !== id); }
     merged = [...byId.values()];
-  } else {
-    if (!putAside(S.owner)) throw new Error('betelt a telefon tárhelye');
-    S = fresh(); S.gone = joinGone(null, d && d.gone); loc = {}; locAt = 0;
   }
   const localNewer = own && locAt > ((d && d.at) || 0); // a helyi állapot újabb, mint a felhős (pl. nem ment fel)
   const rem = remoteOf(d), oldCopy = own && S.base && ((d && d.at) || 0) < (S.baseAt || 0); // offline a Firestore régebbi példányt is adhat
@@ -949,26 +962,134 @@ Gym.attach = async (api, uid) => {
   for (const s of S.sessions) if (fixPlusLeak(s)) api.addSession(clone(s)).catch(console.warn);
   fixCurLeak();
   if (S.settings.bw && !S.settings.bwLog) S.settings.bwLog = [{ t: S.settings.bwAt || Date.now(), kg: S.settings.bw }];
-  if (dayById(S.tab) || !S.tab) { const sd = suggestDay(); if (sd) S.tab = S.lastDay = sd; }
-  Gym.cloud = api;
+  if (!o.quiet && (dayById(S.tab) || !S.tab)) { const sd = suggestDay(); if (sd) S.tab = S.lastDay = sd; }
+  Gym.cloud = api; syncedAt[uid] = Date.now();
   save();
   if (!storeBad) try { localStorage.removeItem(outKey(uid)); } catch (e) {}
   render();
   watchListen();
-  // admin: ha a Firestore-szabályok engedik a többiek listázását
-  if (api.adminList) api.adminList().then((list) => { Gym.admin = list; render(); }).catch(() => { Gym.admin = null; });
 };
 Gym.detach = () => {
   backup();
-  watchUnlisten(); Gym.cloud = null; Gym.admin = null; ADM = null;
+  attachNo++; watchUnlisten(); Gym.cloud = null; Gym.admin = null; ADM = null; Gym.home = null; PM.active = ''; pmSave();
   if (!putAside(S.owner || Gym.uid)) { toast('⚠ Betelt a tárhely: az adatok a telefonon maradtak'); render(); return; }
   S = fresh(); save(false); render();
 };
+// ---------- szülő mód: a gyerek saját fiókjának szerkesztése ----------
+// Csak ezen a készüléken él. Írni akkor lehet, ha a Firestore-szabály (isKid) engedi az adott fiókot.
+const PMKEY = 'edzesnaplo.parent';
+let PM = { on: false, kids: {}, active: '', home: '', homeName: '' };
+try { const x = JSON.parse(localStorage.getItem(PMKEY)); if (x && x.kids) PM = Object.assign(PM, x); } catch (e) {}
+function pmSave() { try { localStorage.setItem(PMKEY, JSON.stringify(PM)); } catch (e) {} }
+const kidNow = () => (PM.active && PM.active === S.owner && PM.kids[PM.active]) || null; // a megnyitott gyerekprofil
+const short = (n) => String(n || '').split('@')[0].trim();
+function kidRule(uid) {
+  return `match /gym/{uid} {
+  function isKid() { return isTeacher() && uid in ['${uid}']; }
+  allow read: if isMe(uid) || isTeacher();
+  allow write: if isMe(uid);
+  allow update: if isKid();
+  match /sessions/{sid} {
+    allow read: if isMe(uid) || isTeacher();
+    allow write: if isMe(uid) || isKid();
+  }
+}`;
+}
+// belépés után: ha legutóbb a gyerek profilja volt nyitva (pl. a telefon közben bezárta az appot), oda térünk vissza
+Gym.login = async (api, uid) => {
+  Gym.home = { api, uid };
+  if (PM.home !== uid) { PM = { on: false, kids: {}, active: '', home: uid, homeName: '' }; }
+  PM.homeName = (api.me && (api.me.name || api.me.email)) || ''; pmSave();
+  if (api.adminList) api.adminList().then((l) => { if (Gym.home && Gym.home.uid === uid) { Gym.admin = l; render(); } }).catch(() => { Gym.admin = null; });
+  const k = PM.on && PM.active;
+  if (k && PM.kids[k] && S.owner === k) return Gym.attach(api.forUser(k), k, { quiet: true });
+  PM.active = ''; pmSave();
+  return Gym.attach(api, uid);
+};
+let switching = false;
+async function switchTo(uid) {
+  const H = Gym.home; if (!H) { toast('Előbb várd meg, amíg a belépés betölt'); return; }
+  if (switching || uid === S.owner) return;
+  if (!S.owner) { toast('Még töltődik a naplód, próbáld újra egy pillanat múlva'); return; }
+  const kid = uid !== H.uid, name = kid ? (PM.kids[uid] || {}).name : PM.homeName; if (kid && (!PM.on || !PM.kids[uid])) return;
+  switching = true;
+  try {
+    const api = kid ? H.api.forUser(uid) : H.api; let pre = null;
+    let stored = false; try { stored = !!localStorage.getItem(outKey(uid)); } catch (e) {}
+    if (kid && (!stored || !PM.kids[uid].ok)) { // első alkalom: jogosultság és adatok, még a váltás előtt
+      toast(short(name) + ' naplójának betöltése…');
+      try {
+        await api.canWrite();
+        pre = { d: await api.getDoc(), cs: await api.listSessions() };
+      } catch (e) {
+        if (e && e.code === 'permission-denied') openKidRule(uid); else toast('Nem sikerült betölteni, nézd meg az internetet');
+        return;
+      }
+      if (!pre.d || !pre.d.plan) { toast('Ebben a fiókban még nincs terv'); return; }
+      PM.kids[uid].ok = 1;
+    }
+    if (document.querySelector('dialog[open]')) return;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // a félig beírt szám még a régi profilba kerül
+    // a függő mentés még felmegy (legfeljebb 3 mp); ha nem sikerül, a helyi példány megmarad, és visszatéréskor feltöltődik
+    if (cloudTimer) flushCloud();
+    for (let i = 0; i < 30 && navigator.onLine && !syncBad && cloudOk() && (syncRun || cloudTimer); i++) await new Promise((r) => setTimeout(r, 100));
+    if (syncRun || cloudTimer || syncBad || !cloudOk()) syncedAt[S.owner] = 0;
+    clearTimeout(cloudTimer); cloudTimer = null;
+    if (failedSess.size || (S.dels || []).length) syncedAt[S.owner] = 0;
+    if (!putAside(S.owner)) { toast('⚠ Betelt a tárhely, most nem lehet váltani'); return; }
+    const view = dayById(S.tab) ? '' : S.tab;
+    attachNo++; watchUnlisten(); Gym.cloud = null; failedSess.clear(); syncBad = false; clearTimeout(syncRetry); showSyncBadge();
+    editMode = false; openDone.clear(); openDet.clear(); dayFilter.clear(); chartEx = ''; LOGX = null; logQ = ''; ADM = null;
+    S = fresh(); PM.active = kid ? uid : ''; pmSave();
+    if (!pre) takeBack(uid); else await Gym.attach(api, uid, { pre, quiet: true });
+    S.tab = view === 'admin' ? 'set' : view || suggestDay() || 'set'; if (dayById(S.tab)) S.lastDay = S.tab;
+    save(false); render(); window.scrollTo(0, 0);
+    toast(kid ? '✎ Most ' + short(name) + ' naplóját írod' : 'Vissza a saját naplódhoz');
+    if (!pre) enter(api, uid);
+  } finally { switching = false; }
+}
+// a helyi állapot azonnal látszik, a felhő a háttérben csatlakozik; hiba esetén újrapróbálja
+async function enter(api, uid) {
+  if (S.base && Date.now() - (syncedAt[uid] || 0) < 300000) { Gym.cloud = api; Gym.uid = uid; watchListen(); syncCloud(false); return; }
+  try { await Gym.attach(api, uid, { quiet: true }); }
+  catch (e) { syncFail(e); clearTimeout(syncRetry); setTimeout(() => { if (S.owner === uid && !Gym.cloud && Gym.home) enter(api, uid); }, 15000); }
+}
+function openKidRule(uid) {
+  $('editdlg').innerHTML = `<h2>Még egy lépés kell</h2><p class="meta">Az adatbázis még nem engedi, hogy ${esc(short((PM.kids[uid] || {}).name))} naplóját írd. Firebase konzol → coniuga80 → Firestore Database → Rules: a meglévő <b>match /gym/{uid} { … }</b> blokkot cseréld erre, a többi szabályhoz ne nyúlj, majd Publish.</p><textarea id="kidrule" readonly rows="11" style="width:100%;font:12px ui-monospace,monospace">${esc(kidRule(uid))}</textarea><div class="row"><button type="button" class="btn" data-ed="cancel">Bezárás</button><button type="button" class="btn p" data-kid="copy">📋 Másolás</button></div>`;
+  $('editdlg').showModal();
+}
+function profBar() {
+  if (!PM.on || !Object.keys(PM.kids).length || !Gym.who && !Gym.pending) return '';
+  const b = (u, n) => `<button data-prof="${esc(u)}" class="${u === S.owner ? 'on' : ''}">${esc(short(n).split(/\s+/).pop() || '?')}</button>`;
+  return `<div class="seg2 prof${kidNow() ? ' kid' : ''}">${b(PM.home, PM.homeName || 'Saját')}${Object.entries(PM.kids).map(([u, k]) => b(u, k.name)).join('')}</div>`;
+}
+function parentCard() {
+  if (!Gym.home || (!Gym.admin && !PM.on)) return '';
+  const all = Object.assign({}, Object.fromEntries((Gym.admin || []).map((u) => [u.uid, u.name || u.email || 'Névtelen'])), Object.fromEntries(Object.entries(PM.kids).map(([u, k]) => [u, k.name])));
+  return `<div class="card f"><b>👨‍👦 Szülő mód</b><label class="ck" style="color:var(--ink)"><input type="checkbox" id="pmon" ${PM.on ? 'checked' : ''}> Bekapcsolva ezen a készüléken</label>
+    ${PM.on ? `<p class="meta">Jelöld be, kinek a naplóját szeretnéd írni. A nevek felül jelennek meg, ott válthatsz.</p>${Object.entries(all).map(([u, n]) => `<div class="row"><label class="ck grow" style="color:var(--ink)"><input type="checkbox" data-pmkid="${esc(u)}" data-n="${esc(n)}" ${PM.kids[u] ? 'checked' : ''}> ${esc(n)}</label>${PM.kids[u] ? `<button type="button" class="btn s" data-kid="rule" data-u="${esc(u)}">Szabály</button>` : ''}</div>`).join('')}` : ''}</div>`;
+}
+document.addEventListener('click', (e) => {
+  const p = e.target.closest('[data-prof]'); if (p) { switchTo(p.dataset.prof); return; }
+  const k = e.target.closest('[data-kid]'); if (!k) return;
+  if (k.dataset.kid === 'rule') openKidRule(k.dataset.u);
+  else copyText($('kidrule').value).then((ok) => { if (!ok) $('kidrule').select(); toast(ok ? 'Vágólapra másolva' : 'Jelöld ki és másold kézzel'); });
+});
+document.addEventListener('change', async (e) => {
+  const t = e.target;
+  if (t.id !== 'pmon' && !(t.dataset && t.dataset.pmkid)) return;
+  const off = t.id === 'pmon' ? !t.checked : !t.checked && t.dataset.pmkid === S.owner;
+  if (off && kidNow()) { await switchTo(PM.home); if (kidNow()) { render(); return; } } // előbb vissza a sajátba
+  if (t.id === 'pmon') PM.on = t.checked;
+  else if (t.checked) PM.kids[t.dataset.pmkid] = { name: t.dataset.n }; else delete PM.kids[t.dataset.pmkid];
+  pmSave(); render();
+});
 window.hasLiveWorkout = () => Object.values(S.cur || {}).some(started);
 // több megnyitott lap/ablak: ha egy másik lap újabb állapotot mentett, ez átveszi (a régi lap ne írja felül)
 function adoptStored() {
   try {
     const x = JSON.parse(localStorage.getItem(KEY));
+    if (x && S.owner && x.owner !== S.owner) { if (x.owner) location.reload(); return; } // másik lapon profilt váltottak
     if (x && x.plan && x.plan.days && (x.at || 0) > (S.at || 0)) { S = Object.assign(fresh(), x); render(); }
   } catch (e) {}
 }
@@ -1946,7 +2067,7 @@ function passInfo() {
   const txt = (n > 1 ? `Bérlet: még ${n} nap` : n === 1 ? 'Bérlet: holnap lejár' : n === 0 ? 'Bérlet: ma lejár!' : `Bérlet lejárt (${-n} napja)`) + (pv ? ` · ${pv.n} alkalom` : '');
   return { n, txt, cls: n < 0 ? 'exp' : n <= 3 ? 'warn' : '' , end };
 }
-const firstName = () => (Gym.who || (Gym.pending && Gym.lastWho()) || '').split(/[\s@]/)[0];
+const firstName = () => (kidNow() ? short(kidNow().name).split(/\s+/).pop() : Gym.who || (Gym.pending && Gym.lastWho()) || '').split(/[\s@]/)[0];
 function render() {
   if (!S.plan.days.length && S.tab !== 'set') S.tab = 'set';
   const d = dayById(S.tab);
@@ -1959,7 +2080,8 @@ function render() {
   const today = new Date().toLocaleDateString('hu-HU', { weekday: 'long', month: 'long', day: 'numeric' });
   const titles = { log: 'Napló', chart: 'Haladás', set: 'Beállítások', admin: ADM && Gym.admin ? esc(((Gym.admin.find((u) => u.uid === ADM.uid) || {}).name) || 'Felhasználó') : 'Admin' };
   const acct = window.GYM_AUTH ? (Gym.who ? `<button class="who" data-nav="set" title="Belépve: ${esc(Gym.who)}">${esc(Gym.who.slice(0, 1).toUpperCase())}</button>` : Gym.pending ? '' : '<button class="who out" data-nav="set">Belépés</button>') : '';
-  $('hdr').innerHTML = acct + `<div class="date">${esc(today)}</div><h1${day && passInfo() ? ` class="pass ${passInfo().cls}" data-nav="set" title="Bérlet érvényes: ${esc(S.settings.pass)}"` : ''}>${day ? (passInfo() ? esc(passInfo().txt) : firstName() ? 'Hajrá, ' + esc(firstName()) + '!' : 'Mai edzés') : titles[S.tab]}</h1>` +
+  document.body.classList.toggle('kidmode', !!kidNow());
+  $('hdr').innerHTML = profBar() + acct + `<div class="date">${esc(today)}</div><h1${day && passInfo() ? ` class="pass ${passInfo().cls}" data-nav="set" title="Bérlet érvényes: ${esc(S.settings.pass)}"` : ''}>${day ? (passInfo() ? esc(passInfo().txt) : firstName() ? 'Hajrá, ' + esc(firstName()) + '!' : 'Mai edzés') : titles[S.tab]}</h1>` +
     (day ? `<div class="seg2">${S.plan.days.map((x) => `<button data-tab="${esc(x.id)}" class="${x.id === S.tab ? 'on' : ''}">${esc(x.tab || x.name)}</button>`).join('')}</div>` : '');
   $('main').innerHTML = day ? renderDay(day) : S.tab === 'log' ? renderLog() : S.tab === 'chart' ? renderChart() : S.tab === 'admin' ? renderAdmin() : renderSettings();
   keepAwake(!!(day && started(S.cur[day.id])));
@@ -2104,7 +2226,7 @@ const scrub = (o) => typeof o === 'string' ? o.replace(/[<>"'`]/g, '') : Array.i
 async function loadAdm() {
   const a = ADM;
   try {
-    const [sessions, doc] = await Promise.all([Gym.cloud.adminSessions(a.uid), Gym.cloud.adminDoc(a.uid)]);
+    const [sessions, doc] = await Promise.all([Gym.home.api.adminSessions(a.uid), Gym.home.api.adminDoc(a.uid)]);
     a.data = { sessions: scrub(sessions).sort((x, y) => y.date - x.date), plan: scrub((doc && doc.plan) || { days: [] }), ro: true };
   } catch (e) { a.err = (e && (e.code || e.message)) || 'hiba'; }
   if (ADM === a) render();
@@ -2524,6 +2646,7 @@ function renderSettings() {
     <label>Heti cél (edzés / hét)<input type="number" id="goal" min="1" max="7" inputmode="numeric" value="${S.settings.goal || 3}"></label>
     <label>Alap pihenőidő (mp), ha a gyakorlatnál nincs megadva<input type="number" id="defrest" min="0" step="5" value="${S.settings.rest}"></label></div>`;
   h += `<div class="card f"><b>💬 Edző-csevegő (ingyenes, Google Gemini)</b><p class="meta">Saját ingyenes API-kulcs kell az aistudio.google.com oldalról. A kulcs csak ezen a készüléken marad (nem kerül a felhőbe), az üzenetek a Google-hez mennek. Az ingyenes szinten a Google használhatja őket a termékei fejlesztésére.</p><label>Gemini API-kulcs<input type="password" id="gkey" autocomplete="off" placeholder="AIza…" value="${esc(gemKey())}"></label></div>`;
+  h += parentCard();
   h += `<div class="card" id="acct" ${window.GYM_AUTH ? '' : 'hidden'}><b>Fiók</b>
     <p class="meta">${Gym.who ? '✅ Belépve: <b>' + esc(Gym.who) + '</b>. Az adataid a felhőbe mentődnek.' : Gym.pending ? '⏳ Fiók ellenőrzése…' : 'Belépés után az adataid a felhőbe mentődnek, és bármelyik telefonról elérhetők.'}</p>
     ${Gym.msg ? `<p class="err">${esc(Gym.msg)}</p>` : ''}

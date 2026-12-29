@@ -83,15 +83,23 @@ async function start() {
     if (u) {
       if (attached === u.uid) return;
       attached = u.uid;
-      const ref = F.doc(db, 'gym', u.uid);
-      const col = F.collection(db, 'gym', u.uid, 'sessions');
-      const api = {
+      // egy fiók terve és naplója; a sajátnál ez bővül az órával, a listázással és a gyerekprofilokkal
+      const store = (uid) => { const ref = F.doc(db, 'gym', uid), col = F.collection(db, 'gym', uid, 'sessions'); return {
+        uid,
         getDoc: async () => { const s = await F.getDoc(ref); return s.exists() ? s.data() : null; },
         // olvasás + összefésülés + írás egy tranzakcióban: két készülék nem írhatja felül egymást (fn: null = nincs mit írni)
         syncDoc: (fn) => F.runTransaction(db, async (t) => { const s = await t.get(ref); const o = fn(s.exists() ? s.data() : null); if (o) t.set(ref, o); }),
         listSessions: async () => (await F.getDocs(col)).docs.map((d) => d.data()),
         addSession: (s) => F.setDoc(F.doc(col, s.id), s),
         delSession: (id) => F.deleteDoc(F.doc(col, id)),
+        // írási jog próbája: semmit nem változtat (üres összefésülés + nem létező bejegyzés törlése)
+        canWrite: () => Promise.race([
+          (async () => { await F.runTransaction(db, async (t) => { const s = await t.get(ref); if (s.exists()) t.set(ref, {}, { merge: true }); }); await F.deleteDoc(F.doc(col, '_proba')); })(),
+          new Promise((_, no) => setTimeout(() => no(new Error('időtúllépés')), 12000))
+        ])
+      }; };
+      const api = Object.assign(store(u.uid), {
+        forUser: (uid) => Object.assign(store(uid), { kid: true }), // szülő mód
         // Garmin óra: a terv tömör másolata, párosító kód, beérkező edzések
         watchPut: (k, days) => F.setDoc(F.doc(db, 'gymWatch', k), { uid: u.uid, days, at: Date.now() }),
         watchPairPut: (code, k, exp) => F.setDoc(F.doc(db, 'gymPair', code), { uid: u.uid, key: k, exp: F.Timestamp.fromMillis(exp) }),
@@ -114,9 +122,9 @@ async function start() {
         },
         adminSessions: async (uid) => (await F.getDocs(F.collection(db, 'gym', uid, 'sessions'))).docs.map((d) => d.data()),
         adminDoc: async (uid) => { const s = await F.getDoc(F.doc(db, 'gym', uid)); return s.exists() ? s.data() : null; }
-      };
+      });
       Gym.setWho(u.displayName || u.email || 'ismeretlen');
-      try { await Gym.attach(api, u.uid); }
+      try { await Gym.login(api, u.uid); }
       catch (e) { console.error(e); Gym.setWho(u.displayName || u.email, 'A felhős adatok betöltése nem sikerült (' + ((e && (e.code || e.message)) || 'ismeretlen hiba') + ').'); }
     } else {
       if (attached) { attached = null; Gym.detach(); }

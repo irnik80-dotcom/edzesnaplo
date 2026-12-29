@@ -30,6 +30,7 @@ A bejelentkezéshez nem kell más: az `irnik80-dotcom.github.io` domain már eng
 - **Edzés:** a nap fülén írd be a súlyt és az ismétlést, majd pipáld ki a sorozatot. A pihenőidő magától indul. A végén **Edzés befejezése**: bekerül a naplóba.
 - **Súly frissítése:** ha más súllyal csináltad, az utolsó sorozat súlya lesz a következő alkalom kiinduló súlya. Ha minden sorozatban elérted a tartomány tetejét, megjelenik az **⬆ emelhetsz** jelzés.
 - **Szerkesztés:** a nap fülén **✎ Szerkesztés** → gyakorlat módosítása, törlése, sorrend, új gyakorlat. Napokat a ⚙ fülön lehet hozzáadni, átnevezni, törölni.
+- **Szülő mód:** ⚙ → **Szülő mód** (csak az adminnál látszik): jelöld be a gyereket, és felül egy koppintással válthatsz a saját és az ő naplója között. Egyszer be kell másolni a Firestore-szabályt, amelyet az app a **Szabály** gombnál megad.
 - **Mentés fájlba:** ⚙ → Letöltés / Visszatöltés (JSON).
 
 ## Garmin óra (Venu 4 41 mm)

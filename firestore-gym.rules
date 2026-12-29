@@ -1,12 +1,15 @@
     // ---- Edzésnapló (irnik80-dotcom.github.io/edzesnaplo) ----
     // Mindenki csak a saját tervét és naplóját látja és írja.
     // Az admin (isTeacher: a saját e-mail-címed) mindenkiét olvashatja.
+    // Szülő mód: az isKid listában lévő fiók(ok) naplóját az admin írhatja is. Az azonosítót az app adja: ⚙ → Szülő mód → Szabály.
     match /gym/{uid} {
+      function isKid() { return isTeacher() && uid in ['GYEREK_AZONOSITO']; }
       allow read: if isMe(uid) || isTeacher();
       allow write: if isMe(uid);
+      allow update: if isKid();
       match /sessions/{sid} {
         allow read: if isMe(uid) || isTeacher();
-        allow write: if isMe(uid);
+        allow write: if isMe(uid) || isKid();
       }
     }
 

@@ -991,9 +991,10 @@ function given(n) {
   const w = short(n).split(/\s+/).filter(Boolean), all = [PM.homeName, ...Object.values(PM.kids).map((k) => k.name)].filter((x) => x && x !== n).flatMap((x) => fold(short(x)).split(/\s+/));
   return w.find((x) => !all.includes(fold(x))) || w[0] || '';
 }
-function kidRule(uid) {
+function kidRule(uid) { // mindenki benne van, akit bejelöltek: az új szabály nem zárhatja ki a többieket
+  const ids = [...new Set(Object.keys(PM.kids).concat(uid))].map((u) => `'${u}'`).join(', ');
   return `match /gym/{uid} {
-  function isKid() { return isTeacher() && uid in ['${uid}']; }
+  function isKid() { return isTeacher() && uid in [${ids}]; }
   allow read: if isMe(uid) || isTeacher();
   allow write: if isMe(uid);
   allow update: if isKid();

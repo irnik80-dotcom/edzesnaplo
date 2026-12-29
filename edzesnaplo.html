@@ -983,6 +983,11 @@ try { const x = JSON.parse(localStorage.getItem(PMKEY)); if (x && x.kids) PM = O
 function pmSave() { try { localStorage.setItem(PMKEY, JSON.stringify(PM)); } catch (e) {} }
 const kidNow = () => (PM.active && PM.active === S.owner && PM.kids[PM.active]) || null; // a megnyitott gyerekprofil
 const short = (n) => String(n || '').split('@')[0].trim();
+// a fülön a keresztnév látszik: a családtagok közös szava (vezetéknév) kimarad, bármelyik sorrendben van a név
+function given(n) {
+  const w = short(n).split(/\s+/).filter(Boolean), all = [PM.homeName, ...Object.values(PM.kids).map((k) => k.name)].filter((x) => x && x !== n).flatMap((x) => fold(short(x)).split(/\s+/));
+  return w.find((x) => !all.includes(fold(x))) || w[0] || '';
+}
 function kidRule(uid) {
   return `match /gym/{uid} {
   function isKid() { return isTeacher() && uid in ['${uid}']; }
@@ -1017,7 +1022,7 @@ async function switchTo(uid) {
     const api = kid ? H.api.forUser(uid) : H.api; let pre = null;
     let stored = false; try { stored = !!localStorage.getItem(outKey(uid)); } catch (e) {}
     if (kid && (!stored || !PM.kids[uid].ok)) { // első alkalom: jogosultság és adatok, még a váltás előtt
-      toast(short(name) + ' naplójának betöltése…');
+      toast(given(name) + ' naplójának betöltése…');
       try {
         await api.canWrite();
         pre = { d: await api.getDoc(), cs: await api.listSessions() };
@@ -1044,7 +1049,7 @@ async function switchTo(uid) {
     if (!pre) takeBack(uid); else await Gym.attach(api, uid, { pre, quiet: true });
     S.tab = view === 'admin' ? 'set' : view || suggestDay() || 'set'; if (dayById(S.tab)) S.lastDay = S.tab;
     save(false); render(); window.scrollTo(0, 0);
-    toast(kid ? '✎ Most ' + short(name) + ' naplóját írod' : 'Vissza a saját naplódhoz');
+    toast(kid ? '✎ Most ' + given(name) + ' naplóját írod' : 'Vissza a saját naplódhoz');
     if (!pre) enter(api, uid);
   } finally { switching = false; }
 }
@@ -1060,7 +1065,7 @@ function openKidRule(uid) {
 }
 function profBar() {
   if (!PM.on || !Object.keys(PM.kids).length || !Gym.who && !Gym.pending) return '';
-  const b = (u, n) => `<button data-prof="${esc(u)}" class="${u === S.owner ? 'on' : ''}">${esc(short(n).split(/\s+/).pop() || '?')}</button>`;
+  const b = (u, n) => `<button data-prof="${esc(u)}" class="${u === S.owner ? 'on' : ''}">${esc(given(n) || '?')}</button>`;
   return `<div class="seg2 prof${kidNow() ? ' kid' : ''}">${b(PM.home, PM.homeName || 'Saját')}${Object.entries(PM.kids).map(([u, k]) => b(u, k.name)).join('')}</div>`;
 }
 function parentCard() {
@@ -2067,7 +2072,7 @@ function passInfo() {
   const txt = (n > 1 ? `Bérlet: még ${n} nap` : n === 1 ? 'Bérlet: holnap lejár' : n === 0 ? 'Bérlet: ma lejár!' : `Bérlet lejárt (${-n} napja)`) + (pv ? ` · ${pv.n} alkalom` : '');
   return { n, txt, cls: n < 0 ? 'exp' : n <= 3 ? 'warn' : '' , end };
 }
-const firstName = () => (kidNow() ? short(kidNow().name).split(/\s+/).pop() : Gym.who || (Gym.pending && Gym.lastWho()) || '').split(/[\s@]/)[0];
+const firstName = () => (kidNow() ? given(kidNow().name) : Gym.who || (Gym.pending && Gym.lastWho()) || '').split(/[\s@]/)[0];
 function render() {
   if (!S.plan.days.length && S.tab !== 'set') S.tab = 'set';
   const d = dayById(S.tab);

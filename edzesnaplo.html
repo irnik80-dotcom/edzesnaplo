@@ -752,15 +752,106 @@ function pushSess(x, keepStamp) {
 }
 // törlés: a törölt azonosító megmarad, amíg a felhőből ki nem törlődött (különben visszajönne)
 function delSess(id) {
-  S.dels = (S.dels || []).filter((z) => z !== id).concat(id); save(false);
+  S.dels = (S.dels || []).filter((z) => z !== id).concat(id); S.gone = joinGone(S.gone, { [id]: Date.now() }); save(false);
   if (!Gym.cloud) return;
+  pushCloud();
   track(Gym.cloud.delSession(id).then(() => { S.dels = (S.dels || []).filter((z) => z !== id); save(false); }));
 }
-function doPushCloud() {
-  if (!Gym.cloud) return;
-  watchPublish();
-  track(Gym.cloud.setDoc(clone({ plan: S.plan, settings: S.settings, cur: S.cur, at: S.at, name: (Gym.cloud.me || {}).name || '', email: (Gym.cloud.me || {}).email || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length })));
+// ---------- háromutas összefésülés ----------
+// S.base = a felhős példány, amelyet ez a készülék legutóbb látott. Ehhez képest derül ki, melyik oldal mit
+// módosított: a másik készülék változásai megmaradnak, valódi ütközésnél (ugyanaz a mező) a helyi érték nyer.
+const isObj = (x) => !!x && typeof x === 'object';
+function same(a, b) {
+  if (a === b) return true;
+  if (!isObj(a) || !isObj(b) || Array.isArray(a) !== Array.isArray(b)) return false;
+  const ks = new Set(Object.keys(a).concat(Object.keys(b)));
+  if (Array.isArray(a) && a.length !== b.length) return false;
+  for (const k of ks) if (!same(a[k], b[k])) return false;
+  return true;
 }
+const idList = (a) => Array.isArray(a) && a.every((x) => isObj(x) && x.id != null);
+function merge3(b, l, r) {
+  if (same(l, r) || same(r, b)) return l;
+  if (same(l, b)) return r;
+  if (l === undefined || r === undefined) return l === undefined ? r : l; // törlés és módosítás: a módosított marad
+  if (idList(l) && idList(r)) {
+    const B = idList(b) ? b : [], by = (a) => new Map(a.map((x) => [x.id, x])), mb = by(B), ml = by(l), mr = by(r);
+    const ids = (a) => a.map((x) => x.id), moved = !same(ids(l), ids(B).filter((i) => ml.has(i))); // helyben átrendezve / bővítve
+    const [first, other] = moved ? [l, r] : [r, l], out = [], order = ids(first);
+    ids(other).forEach((id, i, a) => { if (!order.includes(id)) { const k = i ? order.indexOf(a[i - 1]) : -1; order.splice(k + 1, 0, id); } });
+    for (const id of order) { const v = merge3(mb.get(id), ml.get(id), mr.get(id)); if (v !== undefined) out.push(v); }
+    return out;
+  }
+  if (Array.isArray(l) || Array.isArray(r)) {
+    if (Array.isArray(b) && Array.isArray(l) && Array.isArray(r) && l.length === r.length && b.length === l.length && l.every(isObj) && r.every(isObj)) return l.map((x, i) => merge3(b[i], x, r[i]));
+    return l;
+  }
+  if (!isObj(l) || !isObj(r)) return l;
+  const out = {};
+  for (const k of new Set(Object.keys(r).concat(Object.keys(l)))) { const v = merge3(isObj(b) ? b[k] : undefined, l[k], r[k]); if (v !== undefined) out[k] = v; }
+  return out;
+}
+const content = (x) => ({ plan: x.plan, settings: x.settings || {}, cur: x.cur || {} });
+const remoteOf = (d) => (d && d.plan && d.plan.days ? { plan: upgradePlan(clone(d.plan)), settings: clone(d.settings || {}), cur: clone(d.cur || {}) } : null);
+function mergeDoc(b, l, r) {
+  b = b || r;
+  const m = clone({ plan: merge3(b.plan, l.plan, r.plan), settings: merge3(b.settings, l.settings, r.settings), cur: {} });
+  // folyamatban lévő edzés: ha a két készüléken két külön edzés fut ugyanazon a napon, nem keverednek
+  for (const id of new Set(Object.keys(l.cur).concat(Object.keys(r.cur)))) {
+    const x = l.cur[id], y = r.cur[id], two = started(x) && started(y) && x.t0 !== y.t0;
+    const v = two ? (doneCount(y) > doneCount(x) ? y : x) : merge3(b.cur[id], x, y);
+    if (v !== undefined) m.cur[id] = clone(v);
+  }
+  const L = l.settings.bwLog, Q = r.settings.bwLog, B = b.settings.bwLog;
+  if (L && Q && !same(L, B) && !same(Q, B)) { // testsúlynapló: mindkét készülék mérései megmaradnak (naponta egy)
+    const by = new Map(); for (const z of Q.concat(L)) { const k = new Date(z.t).toDateString(), o = by.get(k); if (!o || z.t >= o.t) by.set(k, z); }
+    m.settings.bwLog = clone([...by.values()].sort((x, y) => x.t - y.t));
+  }
+  return m;
+}
+// törölt edzések jegyzéke {azonosító: törlés ideje}: más készülék régi példánya nem töltheti vissza őket
+const isGone = (x) => { const t = (S.gone || {})[x.id]; return !!t && (x.edited || 0) <= t; };
+function joinGone(a, b) { const o = Object.assign({}, a || {}); for (const k in b || {}) o[k] = Math.max(o[k] || 0, b[k]); return o; }
+// megvárja, amíg nincs nyitott ablak (és lehetőleg félig beírt szám), mielőtt a tervet a képernyő alatt kicserélné
+async function calm() {
+  const wait = () => new Promise((r) => setTimeout(r, 300)), t = Date.now();
+  while (document.querySelector('dialog[open]')) await wait();
+  while (Date.now() - t < 20000 && document.activeElement && document.activeElement.matches('#main input,#main textarea,#main select')) await wait();
+  while (document.querySelector('dialog[open]')) await wait();
+}
+let syncRun = false, syncAgain = false;
+function doPushCloud() { return syncCloud(true); }
+// write: mindenképp írjon; nélküle csak akkor ír, ha van fel nem töltött helyi változás
+async function syncCloud(write) {
+  const api = Gym.cloud; if (!api) return;
+  if (syncRun) { if (write) syncAgain = true; return; }
+  syncRun = true;
+  const uid = S.owner; let L, M, at, gone, ok = false, timer;
+  try {
+    const run = api.syncDoc((d) => { // a tranzakció többször is meghívhatja
+      const rem = remoteOf(d); L = clone(content(S));
+      M = rem ? mergeDoc(S.base, L, rem) : L;
+      for (const [id, c] of Object.entries(M.cur)) if (c && c.t0 && S.sessions.some((x) => x.day === id && x.t0 === c.t0)) delete M.cur[id];
+      gone = joinGone(d && d.gone, S.gone);
+      if (!write && rem && same(M, rem) && same(gone, d.gone || {})) { at = d.at || 0; return null; }
+      at = Math.max(Date.now(), ((d && d.at) || 0) + 1);
+      return clone(Object.assign({}, M, { gone, at, name: (api.me || {}).name || '', email: (api.me || {}).email || '', last: S.sessions[0] ? S.sessions[0].date : 0, count: S.sessions.length }));
+    });
+    await track(Promise.race([run, new Promise((_, no) => { timer = setTimeout(() => no(new Error('időtúllépés')), 30000); })]).then(() => { ok = true; }));
+    clearTimeout(timer);
+    const mine = () => ok && Gym.cloud === api && S.owner === uid;
+    const news = ok && (!same(L, M) || S.sessions.some((x) => gone[x.id] && (x.edited || 0) <= gone[x.id]));
+    if (news) await calm();
+    if (mine()) {
+      if (news) { const n = mergeDoc(L, clone(content(S)), M); S.plan = n.plan; S.settings = n.settings; S.cur = n.cur; }
+      S.base = clone(M); S.baseAt = at; S.gone = joinGone(S.gone, gone); S.at = Math.max(S.at || 0, at);
+      if (news) S.sessions = S.sessions.filter((x) => !isGone(x));
+      save(false); watchPublish(); if (news) render();
+    }
+  } catch (e) { ok = false; syncFail(e); }
+  finally { clearTimeout(timer); syncRun = false; if (syncAgain) { syncAgain = false; if (ok) pushCloud(); } }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncCloud(false); }); // visszatéréskor a más készüléken történt változások átvétele
 function pushCloud() {
   if (!Gym.cloud) return;
   clearTimeout(cloudTimer);
@@ -770,35 +861,71 @@ function pushCloud() {
 function flushCloud() { if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; doPushCloud(); } }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushCloud(); });
 window.addEventListener('pagehide', flushCloud);
+let storeBad = false;
+function storeState(bad) {
+  if (bad === storeBad) return; storeBad = bad;
+  let b = $('storebadge');
+  if (!b) { b = document.createElement('div'); b.id = 'storebadge'; b.textContent = '⚠ a telefon nem tud menteni'; b.style.cssText = 'position:fixed;left:10px;top:calc(8px + env(safe-area-inset-top));z-index:25;background:#c33;color:#fff;font:700 12px system-ui;padding:4px 10px;border-radius:999px;pointer-events:none'; document.body.appendChild(b); }
+  b.style.display = bad ? 'block' : 'none';
+  toast(bad ? '⚠ Nem sikerült menteni a telefonra (betelt a tárhely?). Ne zárd be az appot!' : 'A mentés újra rendben');
+}
 function save(sync = true) {
-  if (sync) S.at = Date.now(); // csak valódi adatváltozás számít újabbnak (fülváltás, kilépés nem)
-  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  if (sync) S.at = Math.max(Date.now(), (S.at || 0) + 1); // csak valódi adatváltozás számít újabbnak (fülváltás, kilépés nem)
+  let bad = false; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { bad = true; console.warn('Helyi mentés sikertelen', e); }
+  storeState(bad);
   if (sync) pushCloud();
 }
 const doneCount = (c) => c && c.sets ? Object.values(c.sets).reduce((a, rows) => a + (rows || []).filter((z) => z && z.d).length, 0) : 0;
+// biztonsági másolat; üres állapot nem írja felül a korábbit
+function backup() {
+  if (!S.sessions.length && !Object.values(S.cur || {}).some(anyDone) && localStorage.getItem(KEY + '.bak')) return;
+  try { localStorage.setItem(KEY + '.bak', JSON.stringify({ t: Date.now(), S })); } catch (e) {}
+}
+// kilépéskor a fiók teljes helyi állapota félrekerül, és ugyanazzal a fiókkal belépve visszatér (a fel nem töltött edzés sem vész el)
+const outKey = (uid) => KEY + '.out.' + uid;
+function putAside(uid) {
+  if (!uid) return true;
+  const t = JSON.stringify(S), put = () => { localStorage.setItem(outKey(uid), t); return true; };
+  try { return put(); } catch (e) {}
+  try { localStorage.removeItem(KEY + '.bak'); return put(); } catch (e) { return false; } // a .bak ugyanennek a régebbi másolata
+}
+function takeBack(uid) {
+  if (S.owner) return;
+  let o = null; try { o = JSON.parse(localStorage.getItem(outKey(uid))); } catch (e) {}
+  if (!o || !o.plan || !o.plan.days) return;
+  const now = S; S = Object.assign(fresh(), o); // a kilépve rögzített edzések is megmaradnak
+  const have = new Set(S.sessions.map((x) => x.id)); S.sessions = S.sessions.concat(now.sessions.filter((x) => !have.has(x.id))).sort((a, b) => b.date - a.date);
+  for (const [id, c] of Object.entries(now.cur || {})) if (started(c) && !started(S.cur[id])) S.cur[id] = c;
+}
 Gym.attach = async (api, uid) => {
+  Gym.uid = uid; backup(); takeBack(uid);
   let loc = S.cur || {}, locAt = S.at || 0;
-  try { localStorage.setItem(KEY + '.bak', JSON.stringify({ t: Date.now(), S })); } catch (e) {} // biztonsági másolat a felülírás előtt
   const d = await api.getDoc();
   const cs = await api.listSessions();
   loc = S.cur || {}; // a betöltés közben kipipált sorozatok is számítanak
   const own = S.owner === uid; // csak az ehhez a fiókhoz tartozó helyi terv írhatja felül a felhőset
   let merged = cs;
+  if (!S.owner || own) S.gone = joinGone(S.gone, d && d.gone);
   if (!S.owner || S.owner === uid) {
     // naplóbejegyzések: id szerint összefésülve; az újabb (`edited`) példány nyer, a helyi törlések is érvényesek
     const gone = new Set(S.dels || []), byId = new Map(cs.map((x) => [x.id, x]));
     for (const x of S.sessions) {
       if (gone.has(x.id)) continue;
       const c = byId.get(x.id);
+      if (!c && isGone(x)) continue; // másik készüléken törölték
       if (!c || (x.edited || 0) > (c.edited || 0)) { track(api.addSession(clone(x)), () => failedSess.add(x.id)); byId.set(x.id, x); }
     }
     for (const id of gone) { if (byId.has(id)) { byId.delete(id); track(api.delSession(id).then(() => { S.dels = (S.dels || []).filter((z) => z !== id); save(false); })); } else S.dels = (S.dels || []).filter((z) => z !== id); }
     merged = [...byId.values()];
   } else {
-    S = fresh(); loc = {}; locAt = 0;
+    if (!putAside(S.owner)) throw new Error('betelt a telefon tárhelye');
+    S = fresh(); S.gone = joinGone(null, d && d.gone); loc = {}; locAt = 0;
   }
   const localNewer = own && locAt > ((d && d.at) || 0); // a helyi állapot újabb, mint a felhős (pl. nem ment fel)
-  if (d && d.plan && d.plan.days) {
+  const rem = remoteOf(d), oldCopy = own && S.base && ((d && d.at) || 0) < (S.baseAt || 0); // offline a Firestore régebbi példányt is adhat
+  if (rem && own && S.base) {
+    if (!oldCopy) Object.assign(S, mergeDoc(S.base, clone(content(S)), rem));
+  } else if (d && d.plan && d.plan.days) {
     if (localNewer && S.plan && S.plan.days) {
       S.cur = loc; // a helyi terv, beállítások és folyamatban lévő edzés újabbak: megmaradnak, és felkerülnek a felhőbe
     } else {
@@ -814,6 +941,7 @@ Gym.attach = async (api, uid) => {
       }
     }
   }
+  if (rem && !oldCopy) { S.base = rem; S.baseAt = d.at || 0; S.at = Math.max(S.at || 0, d.at || 0); }
   S.sessions = merged.sort((a, b) => b.date - a.date);
   // a már naplózott edzés ne jelenjen meg újra folyamatban lévőként
   for (const [id, c] of Object.entries(S.cur)) if (c && c.t0 && S.sessions.some((x) => x.day === id && x.t0 === c.t0)) delete S.cur[id];
@@ -824,14 +952,17 @@ Gym.attach = async (api, uid) => {
   if (dayById(S.tab) || !S.tab) { const sd = suggestDay(); if (sd) S.tab = S.lastDay = sd; }
   Gym.cloud = api;
   save();
+  if (!storeBad) try { localStorage.removeItem(outKey(uid)); } catch (e) {}
   render();
   watchListen();
   // admin: ha a Firestore-szabályok engedik a többiek listázását
   if (api.adminList) api.adminList().then((list) => { Gym.admin = list; render(); }).catch(() => { Gym.admin = null; });
 };
 Gym.detach = () => {
-  try { localStorage.setItem(KEY + '.bak', JSON.stringify({ t: Date.now(), S })); } catch (e) {} // kilépés előtt biztonsági másolat
-  watchUnlisten(); Gym.cloud = null; Gym.admin = null; ADM = null; S = fresh(); save(false); render();
+  backup();
+  watchUnlisten(); Gym.cloud = null; Gym.admin = null; ADM = null;
+  if (!putAside(S.owner || Gym.uid)) { toast('⚠ Betelt a tárhely: az adatok a telefonon maradtak'); render(); return; }
+  S = fresh(); save(false); render();
 };
 window.hasLiveWorkout = () => Object.values(S.cur || {}).some(started);
 // több megnyitott lap/ablak: ha egy másik lap újabb állapotot mentett, ez átveszi (a régi lap ne írja felül)
@@ -1489,7 +1620,7 @@ function watchTake(k, docs) {
 // 1. sor: nap, kezdés, vége (mp), átlag- és max. pulzus, kcal, nap neve; utána soronként egy sorozat
 function watchImport(sid, text) {
   const id = 'w' + sid;
-  if (S.sessions.some((x) => x.id === id) || (S.dels || []).includes(id)) return true;
+  if (S.sessions.some((x) => x.id === id) || (S.dels || []).includes(id) || (S.gone || {})[id]) return true;
   const [head, ...rows] = String(text || '').split('^').map((l) => l.split('~'));
   const num = (v) => (v === '' || v == null || isNaN(+v) ? null : +v);
   const t0 = num(head[1]) * 1000, date = num(head[2]) * 1000;
@@ -2600,7 +2731,7 @@ function importFile(f) {
     if (!confirm('Betöltöd a fájlt? A terv lecserélődik, a napló bejegyzései hozzáadódnak a meglévőkhöz.')) return;
     S.plan = upgradePlan(d.plan); if (d.settings) S.settings = Object.assign(S.settings, d.settings);
     const have = new Set(S.sessions.map((s) => s.id));
-    for (const s of d.sessions || []) if (!have.has(s.id)) { S.sessions.push(s); if (Gym.cloud) pushSess(s); }
+    for (const s of d.sessions || []) if (!have.has(s.id)) { if ((S.gone || {})[s.id]) { s.edited = Date.now(); S.dels = (S.dels || []).filter((z) => z !== s.id); } S.sessions.push(s); if (Gym.cloud) pushSess(s); }
     S.sessions.sort((a, b) => b.date - a.date);
     save(); render(); toast('Betöltve');
   }).catch((e) => alert('A fájl nem tölthető be: ' + e.message));

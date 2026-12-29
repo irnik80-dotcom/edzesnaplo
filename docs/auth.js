@@ -87,7 +87,8 @@ async function start() {
       const col = F.collection(db, 'gym', u.uid, 'sessions');
       const api = {
         getDoc: async () => { const s = await F.getDoc(ref); return s.exists() ? s.data() : null; },
-        setDoc: (o) => F.setDoc(ref, o),
+        // olvasás + összefésülés + írás egy tranzakcióban: két készülék nem írhatja felül egymást (fn: null = nincs mit írni)
+        syncDoc: (fn) => F.runTransaction(db, async (t) => { const s = await t.get(ref); const o = fn(s.exists() ? s.data() : null); if (o) t.set(ref, o); }),
         listSessions: async () => (await F.getDocs(col)).docs.map((d) => d.data()),
         addSession: (s) => F.setDoc(F.doc(col, s.id), s),
         delSession: (id) => F.deleteDoc(F.doc(col, id)),
